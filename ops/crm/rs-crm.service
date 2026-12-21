@@ -20,6 +20,9 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=full
 CPUWeight=25
+CPUQuota=75%
+MemoryHigh=1536M
+MemoryMax=2G
 IOWeight=25
 Nice=10
 

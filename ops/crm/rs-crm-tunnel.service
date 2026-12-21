@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 DynamicUser=true
 EnvironmentFile=/etc/rs-crm-tunnel.env
-ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel --metrics 127.0.0.1:20242 run
 Restart=always
 RestartSec=8
 NoNewPrivileges=true
