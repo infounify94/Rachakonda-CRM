@@ -76,10 +76,10 @@ Review production advisories before proceeding. The npm build must run on Linux 
 
 ## Private operator steps
 
-Create a random 48-character lowercase hex database password in a password manager. Use it twice at the createuser prompts and again in configure.sh. Use a different strong Super Admin password. Never use the development seed.
+PostgreSQL uses local Unix-socket peer authentication (`host=/var/run/postgresql`) for the `rscrm` role with no database password and no `trust` rules. Enter only a strong Super Admin password in a private terminal. Never use the development seed.
 
 ```bash
-sudo -u postgres createuser -P --no-superuser --no-createdb --no-createrole rscrm
+sudo -u postgres createuser --no-superuser --no-createdb --no-createrole rscrm
 sudo -u postgres createdb -O rscrm rscrm
 sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d rscrm -c 'REVOKE ALL ON DATABASE rscrm FROM PUBLIC' -c 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' -c 'GRANT USAGE,CREATE ON SCHEMA public TO rscrm'
 sudo -iu rscrm
@@ -87,9 +87,11 @@ cd /srv/rscrm/app
 export PATH="$HOME/node/bin:$PATH"
 umask 077
 bash ops/crm/configure.sh
-mv .env /srv/rscrm/data/crm.env
-ln -s /srv/rscrm/data/crm.env .env
-ln -s /srv/rscrm/data/storage storage
+if [ ! -L .env ]; then
+  mv .env /srv/rscrm/data/crm.env
+  ln -s /srv/rscrm/data/crm.env .env
+fi
+ln -sfn /srv/rscrm/data/storage storage
 exit
 ```
 
