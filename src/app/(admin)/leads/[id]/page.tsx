@@ -88,6 +88,7 @@ interface LeadDetail extends Trail {
   leadScore: number;
   scoreBreakdown: string[];
   notes: string | null;
+  customFields?: Record<string, unknown> | null;
   course: { code: string; name: string } | null;
   source: { name: string } | null;
   assignedAgent: { id: string; name: string; email: string } | null;
@@ -813,6 +814,29 @@ export default function LeadDetailPage() {
                     <p className="whitespace-pre-line text-xs text-slate-600 dark:text-slate-300">
                       {lead.notes || "No profile notes saved yet."}
                     </p>
+                  </div>
+                )}
+                {lead.customFields && Object.keys(lead.customFields).length > 0 && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
+                    <div className="mb-2 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                      Additional Imported Details
+                    </div>
+                    <dl className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2">
+                      {Object.entries(lead.customFields)
+                        .filter(([k]) => k !== "deletionFlag")
+                        .map(([k, v]) => (
+                          <div key={k} className="rounded bg-white/80 px-2.5 py-1.5 border border-blue-100 dark:bg-slate-900 dark:border-slate-800">
+                            <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{k}</dt>
+                            <dd className="font-medium text-slate-900 dark:text-slate-100 break-words">{String(v ?? "—")}</dd>
+                          </div>
+                        ))}
+                    </dl>
+                    {Boolean(lead.customFields.deletionFlag) && (
+                      <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs text-rose-800">
+                        <strong>Flagged for Deletion:</strong>{" "}
+                        {String((lead.customFields.deletionFlag as Record<string, unknown>)?.reason ?? "No reason")}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

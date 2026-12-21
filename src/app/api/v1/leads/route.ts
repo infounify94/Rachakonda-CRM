@@ -2,11 +2,13 @@ import { studentFilters } from "@/server/modules/leads/pipeline";
 import { queueFilter, queueOrder } from "@/server/modules/calls/queue";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import type { ConnectivityDisposition, InterestDisposition, LeadStage, Prisma } from "@prisma/client";
+import type { ConnectivityDisposition, InterestDisposition, LeadStage } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { normalizeIndianPhone } from "@/lib/phone";
 import { buildLeadScopeWhere, requireApiAuth } from "@/server/auth/rbac";
+import { getDistrictMatchTerms } from "@/lib/district-normalize";
 import { writeAuditLog } from "@/server/modules/audit";
 import {
   buildNonDestructiveMerge,
@@ -59,7 +61,27 @@ export async function GET(request: Request) {
   const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get("pageSize") ?? "25")));
 
   const scopeWhere = buildLeadScopeWhere(auth.actor);
-  const filters: Prisma.LeadWhereInput[] = [scopeWhere];
+
+  const pool = url.searchParams.get("assignmentPool");
+  const poolTeam = url.searchParams.get("poolTeam");
+  const districtParam = url.searchParams.get("district")?.trim() ?? "";
+  const flaggedForDeletion = url.searchParams.get("flaggedForDeletion") === "true";
+
+  // Supervisors can view & assign from the shared unassigned reserve pool (district-wise).
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const supTeams = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
+  const canViewSharedUnassigned = isSupervisor && (pool === "unassigned" || unassignedOnly || flaggedForDeletion);
+  const filters: Prisma.LeadWhereInput[] = [
+    canViewSharedUnassigned
+      ? {
+          OR: [
+            { assignedAgentId: null, assignedTeamId: null },
+            ...(supTeams.length > 0 ? [{ assignedTeamId: { in: supTeams } }] : []),
+            { assignedAgentId: auth.actor.id },
+          ],
+        }
+      : scopeWhere,
+  ];
 
   const pipeline = url.searchParams.get("pipeline");
   if (pipeline && Object.hasOwn(studentFilters,pipeline)) filters.push(studentFilters[pipeline as keyof typeof studentFilters]);
@@ -101,8 +123,21 @@ export async function GET(request: Request) {
     });
   }
   if (dncOnly) filters.push({ isDnc: true });
-  const pool = url.searchParams.get("assignmentPool");
-  const poolTeam = url.searchParams.get("poolTeam");
+  if (districtParam) {
+    if (districtParam === "(UNSPECIFIED)") {
+      filters.push({ OR: [{ district: null }, { district: "" }] });
+    } else {
+      const terms = getDistrictMatchTerms(districtParam);
+      filters.push({
+        OR: terms.map((term) => ({ district: { equals: term, mode: "insensitive" } })),
+      });
+    }
+  }
+  if (flaggedForDeletion) {
+    filters.push({
+      customFields: { path: ["deletionFlag", "requestedAt"], not: Prisma.JsonNull },
+    });
+  }
   if (pool === "unassigned" && poolTeam) filters.push({OR: [{assignedTeamId:null},{assignedTeamId:poolTeam}]});
   if (pool === "unassigned" || pool === "owned") filters.push({
     assignedAgentId: pool === "unassigned" ? null : {not: null},

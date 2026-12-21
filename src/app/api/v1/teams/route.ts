@@ -39,8 +39,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(request, { permission: "users:manage" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
+
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(auth.actor.role);
+  if (!isAdmin && !isSupervisor) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "You do not have permission to create teams" }, { status: 403 });
+  }
 
   const body = await request.json().catch(() => null);
   const parsed = createTeamSchema.safeParse(body);
@@ -48,25 +54,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "Invalid team data" }, { status: 400 });
   }
 
-  if (parsed.data.leadUserId && !await prisma.user.findFirst({where:{id:parsed.data.leadUserId,isActive:true,role:"SUPERVISOR"}})) {
-    return NextResponse.json({error:"INVALID_SUPERVISOR",message:"Choose an active supervisor."},{status:400});
+  // Supervisors automatically lead the team they create.
+  const targetLeadId = isSupervisor ? auth.actor.id : (parsed.data.leadUserId ?? null);
+
+  if (!isSupervisor && targetLeadId && !await prisma.user.findFirst({ where: { id: targetLeadId, isActive: true, role: "SUPERVISOR" } })) {
+    return NextResponse.json({ error: "INVALID_SUPERVISOR", message: "Choose an active supervisor." }, { status: 400 });
   }
-  if (await prisma.team.findUnique({where:{name:parsed.data.name}})) {
-    return NextResponse.json({error:"DUPLICATE_TEAM",message:"This team name already exists."},{status:409});
+  if (await prisma.team.findUnique({ where: { name: parsed.data.name } })) {
+    return NextResponse.json({ error: "DUPLICATE_TEAM", message: "This team name already exists." }, { status: 409 });
   }
   const team = await prisma.$transaction(async (tx) => {
     const created = await tx.team.create({
       data: {
         name: parsed.data.name.trim(),
         description: parsed.data.description?.trim() || null,
-        leadUserId: parsed.data.leadUserId ?? null,
+        leadUserId: targetLeadId,
       },
     });
-    if (parsed.data.leadUserId) {
+    if (targetLeadId) {
       await tx.teamMember.upsert({
-        where: { teamId_userId: { teamId: created.id, userId: parsed.data.leadUserId } },
+        where: { teamId_userId: { teamId: created.id, userId: targetLeadId } },
         update: {},
-        create: { teamId: created.id, userId: parsed.data.leadUserId },
+        create: { teamId: created.id, userId: targetLeadId },
       });
     }
     await writeAuditLog(
@@ -86,8 +95,14 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApiAuth(request, { permission: "users:manage" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
+
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(auth.actor.role);
+  if (!isAdmin && !isSupervisor) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "You do not have permission to update teams" }, { status: 403 });
+  }
 
   const body = await request.json().catch(() => null);
   const parsed = patchTeamSchema.safeParse(body);
@@ -100,7 +115,14 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "NOT_FOUND", message: "Team not found" }, { status: 404 });
   }
 
-  if (parsed.data.leadUserId) {
+  if (isSupervisor && existing.leadUserId !== auth.actor.id) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "Team Leads can only edit teams they lead." }, { status: 403 });
+  }
+  if (isSupervisor && parsed.data.leadUserId !== undefined && parsed.data.leadUserId !== auth.actor.id) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "Only Admin can reassign team leadership." }, { status: 403 });
+  }
+
+  if (!isSupervisor && parsed.data.leadUserId) {
     const validSup = await prisma.user.findFirst({
       where: { id: parsed.data.leadUserId, isActive: true, role: "SUPERVISOR" },
     });
@@ -115,10 +137,10 @@ export async function PATCH(request: Request) {
       data: {
         ...(parsed.data.name !== undefined ? { name: parsed.data.name.trim() } : {}),
         ...(parsed.data.description !== undefined ? { description: parsed.data.description?.trim() || null } : {}),
-        ...(parsed.data.leadUserId !== undefined ? { leadUserId: parsed.data.leadUserId } : {}),
+        ...(!isSupervisor && parsed.data.leadUserId !== undefined ? { leadUserId: parsed.data.leadUserId } : {}),
       },
     });
-    if (parsed.data.leadUserId) {
+    if (!isSupervisor && parsed.data.leadUserId) {
       await tx.teamMember.upsert({
         where: { teamId_userId: { teamId: team.id, userId: parsed.data.leadUserId } },
         update: {},

@@ -28,7 +28,33 @@ export default function AdmissionForm(){
   },[]);
   if(!lead)return <p>{error||"Loading student…"} <Link href="/leads?pipeline=ready" className="underline">Ready students</Link></p>;
   const payment=<Link className="inline-block rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white" href={`/payments?leadId=${lead.id}`}>Upload ₹2,500 Fee Receipt</Link>;
-  if(application)return <section className="crm-card mx-auto max-w-xl space-y-4 p-6"><h1 className="text-xl font-semibold">Application submitted · {application}</h1><p>{lead.studentName} is awaiting enrolment. Team verification and admin approval are required for the receipt.</p>{payment}</section>;
+  const waDigits = String(lead.primaryPhoneE164 || lead.guardianPhoneE164 || "").replace(/\D/g, "");
+  const waMessage = encodeURIComponent(
+    `Hello ${lead.studentName},\n\nYour application *${application}* with Rachakonda Solutions has been received!\nPlease pay the ₹2,500 registration fee using the QR code / UPI details we share and reply with your payment screenshot & UTR number.\n\nHelpdesk: +91 9640333313`
+  );
+  if(application)return (
+    <section className="crm-card mx-auto max-w-xl space-y-4 p-6">
+      <h1 className="text-xl font-semibold">Application submitted · {application}</h1>
+      <p className="text-sm text-slate-600">{lead.studentName} is awaiting enrolment. A confirmation email has been queued if an email is on file. Team verification and admin approval are required for the receipt.</p>
+      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-600">
+        <strong className="block text-slate-800 mb-1">Payment QR Code (Coming Soon)</strong>
+        Once you provide your UPI ID / QR screenshot, it will display right here for instant student payment &amp; screenshot sharing.
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {payment}
+        {waDigits.length >= 10 && (
+          <a
+            href={`https://wa.me/${waDigits.startsWith("91") ? waDigits : "91" + waDigits.slice(-10)}?text=${waMessage}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            Send on WhatsApp
+          </a>
+        )}
+      </div>
+    </section>
+  );
   return <form className="crm-card mx-auto max-w-3xl space-y-5 p-5" onSubmit={async e=>{
     e.preventDefault();if(busy)return;
     const values=Object.fromEntries(new FormData(e.currentTarget));

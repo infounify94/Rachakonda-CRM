@@ -2,7 +2,7 @@
 import {Reclaim} from "@/components/Reclaim";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, CheckCircle2, GitBranch, X } from "lucide-react";
+import { Check, CheckCircle2, Flag, GitBranch, MapPin, Trash2, X } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
 import { Badge } from "@/components/ui/Badge";
 import { formatEnumLabel } from "@/lib/crm-constants";
@@ -12,11 +12,28 @@ interface LeadRow {
   id: string;
   leadCode: string;
   studentName: string;
+  district?: string | null;
   preferredLanguage: string;
   stage: string;
   isDnc: boolean;
+  customFields?: Record<string, unknown> | null;
   course: { code: string } | null;
   assignedAgent: { id: string; name: string } | null;
+}
+
+interface DistrictSummary {
+  district: string;
+  rawVariants: string[];
+  total: number;
+  unassigned: number;
+  assigned: number;
+  flaggedForDeletion: number;
+  hasExtraFields: number;
+}
+
+interface TeamOption {
+  id: string;
+  name: string;
 }
 
 interface AgentOption {
@@ -46,6 +63,11 @@ export default function AssignmentsPage() {
   const [pages,setPages] = useState(1);
   const [total,setTotal] = useState(0);
   const [teamId,setTeamId] = useState("");
+  const [district,setDistrict] = useState("");
+  const [flaggedOnly,setFlaggedOnly] = useState(false);
+  const [districts,setDistricts] = useState<DistrictSummary[]>([]);
+  const [teams,setTeams] = useState<TeamOption[]>([]);
+  const [actorRole,setActorRole] = useState("SUPERVISOR");
   const [preview,setPreview] = useState<{rows: {id:string;name:string;count:number}[]; skipped: string[]}|null>(null);
   const [leads, setLeads] = useState<LeadRow[]>([]);
   const [agents, setAgents] = useState<AgentOption[]>([]);
@@ -61,8 +83,8 @@ export default function AssignmentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
 
-  const teams = Array.from(new Map(agents.flatMap(a => a.teamMemberships.filter(m => m.team.isActive).map(m => [m.team.id,m.team] as const))).values());
   const eligible = agents.filter(a => a.isActive && (!teamId || a.teamMemberships.some(m => m.team.id === teamId)));
+  const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
   const generation = React.useRef(0);
   const loadData = useCallback(async () => {
     const current = ++generation.current;
@@ -72,10 +94,17 @@ export default function AssignmentsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [leadsRes, usersRes, reqRes] = await Promise.all([
-        apiFetch<{ items: LeadRow[]; total: number; totalPages: number }>(`/api/v1/leads?pageSize=100&page=${page}&assignmentPool=${pool}&poolTeam=${teamId}`),
+      const qs = new URLSearchParams({ pageSize: "100", page: String(page), assignmentPool: pool });
+      if (teamId) qs.set("poolTeam", teamId);
+      if (district) qs.set("district", district);
+      if (flaggedOnly) qs.set("flaggedForDeletion", "true");
+      const [leadsRes, usersRes, reqRes, distRes, teamsRes, meRes] = await Promise.all([
+        apiFetch<{ items: LeadRow[]; total: number; totalPages: number }>(`/api/v1/leads?${qs.toString()}`),
         apiFetch<{ users: AgentOption[] }>("/api/v1/users"),
         apiFetch<{ requests: LeadRequestRow[] }>("/api/v1/lead-requests"),
+        apiFetch<{ districts: DistrictSummary[] }>("/api/v1/leads/districts"),
+        apiFetch<{ teams: TeamOption[] }>("/api/v1/teams"),
+        apiFetch<{ user: { role: string } }>("/api/v1/auth/me"),
       ]);
       if (current !== generation.current) return;
       setPages(leadsRes.totalPages);
@@ -88,12 +117,15 @@ export default function AssignmentsPage() {
         ),
       );
       setRequests(reqRes.requests);
+      setDistricts(distRes.districts);
+      setTeams(teamsRes.teams);
+      setActorRole(meRes.user.role);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load assignment pool");
     } finally {
       if (current === generation.current) setLoading(false);
     }
-  }, [page,pool,teamId]);
+  }, [page, pool, teamId, district, flaggedOnly]);
 
   useEffect(() => {
     loadData();
@@ -178,11 +210,68 @@ export default function AssignmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Assign students</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Assign students (District-wise)</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Choose a team, select students and preview the split. Reassigning a student also moves their pending callbacks.
+          Pick a district below to view unassigned students, assign batches to your team, mark bad rows for deletion, or (Admin) permanently delete flagged rows.
         </p>
       </div>
+
+      {districts.length > 0 && (
+        <div className="crm-card p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <MapPin className="h-4 w-4 text-blue-600" />
+              District-Wise Unassigned Pool
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {district && (
+                <button
+                  type="button"
+                  onClick={() => { setDistrict(""); setPage(1); }}
+                  className="font-medium text-blue-700 hover:underline"
+                >
+                  Clear district ({district})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setFlaggedOnly((v) => !v); setPage(1); }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  flaggedOnly
+                    ? "border-rose-400 bg-rose-50 text-rose-800"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <Flag className="h-3 w-3" />
+                Flagged for Deletion ({districts.reduce((s, d) => s + d.flaggedForDeletion, 0)})
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1">
+            {districts.slice(0, 45).map((d) => {
+              const active = district === d.district;
+              return (
+                <button
+                  key={d.district}
+                  type="button"
+                  onClick={() => { setDistrict(active ? "" : d.district); setFlaggedOnly(false); setPage(1); }}
+                  className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                    active
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-300 hover:bg-blue-50"
+                  }`}
+                  title={d.rawVariants.length > 1 ? `Combined variants: ${d.rawVariants.join(", ")}` : d.district}
+                >
+                  <span className="font-semibold">{d.district}</span>{" "}
+                  <span className={active ? "text-blue-100" : "text-slate-500"}>
+                    · {d.unassigned.toLocaleString("en-IN")}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {error && <ErrorNotice message={error} onRetry={loadData} />}
 
@@ -334,8 +423,79 @@ export default function AssignmentsPage() {
           <p className="text-xs">The CRM rechecks availability at confirmation. The final split may change.</p>
         </div>}
       </form>
-      <div className="flex flex-wrap items-center gap-4 text-sm">
-        <span className="mr-auto">{total} students · Page {page} of {pages}</span>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="mr-auto">{total.toLocaleString("en-IN")} students · Page {page} of {pages}{district ? ` · ${district}` : ""}{flaggedOnly ? " · Flagged" : ""}</span>
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!flaggedOnly ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  const reasonText = window.prompt(`Reason for marking ${selectedIds.length} student(s) for deletion:`, "Duplicate / invalid / blank row");
+                  if (!reasonText) return;
+                  setSubmitting(true); setError(null);
+                  try {
+                    const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
+                      method: "POST",
+                      body: JSON.stringify({ action: "FLAG_DELETE", leadIds: selectedIds, reason: reasonText }),
+                    });
+                    setResultMsg(`Flagged ${res.updatedCount} row(s) for Admin deletion review.`);
+                    await loadData();
+                  } catch (err) { setError(err instanceof ApiError ? err.message : "Could not flag rows"); }
+                  finally { setSubmitting(false); }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                Mark for Deletion ({selectedIds.length})
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  setSubmitting(true); setError(null);
+                  try {
+                    const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
+                      method: "POST",
+                      body: JSON.stringify({ action: "UNFLAG_DELETE", leadIds: selectedIds }),
+                    });
+                    setResultMsg(`Cleared deletion flag on ${res.updatedCount} row(s).`);
+                    await loadData();
+                  } catch (err) { setError(err instanceof ApiError ? err.message : "Could not clear flags"); }
+                  finally { setSubmitting(false); }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Clear Flag ({selectedIds.length})
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  if (!window.confirm(`Permanently delete ${selectedIds.length} selected row(s)? Admitted students and rows with receipts are protected.`)) return;
+                  setSubmitting(true); setError(null);
+                  try {
+                    const res = await apiFetch<{ deletedCount: number; skippedCount?: number }>("/api/v1/leads/bulk", {
+                      method: "POST",
+                      body: JSON.stringify({ action: "DELETE", leadIds: selectedIds, reason: "Admin deleted bad/duplicate rows" }),
+                    });
+                    setResultMsg(`Deleted ${res.deletedCount} row(s)${res.skippedCount ? ` (${res.skippedCount} protected/skipped)` : ""}.`);
+                    await loadData();
+                  } catch (err) { setError(err instanceof ApiError ? err.message : "Delete failed"); }
+                  finally { setSubmitting(false); }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete ({selectedIds.length})
+              </button>
+            )}
+          </div>
+        )}
         <button disabled={loading||submitting||page===1} className="disabled:opacity-40" onClick={()=>setPage(page-1)}>Previous</button>
         <button disabled={loading||submitting||page>=pages} className="disabled:opacity-40" onClick={()=>setPage(page+1)}>Next</button>
       </div>
@@ -357,6 +517,7 @@ export default function AssignmentsPage() {
                 <tr>
                   <th className="px-4 py-3">Pick</th>
                   <th className="px-4 py-3">Lead</th>
+                  <th className="px-4 py-3">District</th>
                   <th className="px-4 py-3">Course & Language</th>
                   <th className="px-4 py-3">Stage</th>
                   <th className="px-4 py-3">Current Owner</th>
@@ -375,6 +536,14 @@ export default function AssignmentsPage() {
                     <td className="px-4 py-2.5 font-medium text-slate-900">
                       {lead.studentName}{" "}
                       <span className="mono-code text-slate-500">({lead.leadCode})</span>
+                      {Boolean(lead.customFields && (lead.customFields as Record<string, unknown>).deletionFlag) && (
+                        <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                          Flagged Delete
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600">
+                      {lead.district || "—"}
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">
                       {lead.course?.code ?? "—"} · {lead.preferredLanguage}

@@ -26,13 +26,35 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiAuth(request, { permission: "users:reset_password" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(auth.actor.role);
+  if (!isAdmin && !isSupervisor) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "You do not have permission to reset passwords" },
+      { status: 403 },
+    );
+  }
+
   const { id: targetUserId } = await context.params;
-  const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    include: { teamMemberships: { select: { teamId: true } } },
+  });
   if (!target) {
     return NextResponse.json({ error: "NOT_FOUND", message: "Staff account not found" }, { status: 404 });
+  }
+  if (isSupervisor) {
+    const ownTeams = new Set([...auth.actor.ledTeamIds, ...auth.actor.teamIds]);
+    const inOwnTeam = target.teamMemberships.some((m) => ownTeams.has(m.teamId));
+    if (target.role !== "TELECALLER" || !inOwnTeam) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "Team Leads can only reset passwords for Telecallers in their own team." },
+        { status: 403 },
+      );
+    }
   }
   if (target.role === "SUPER_ADMIN" && auth.actor.role !== "SUPER_ADMIN") {
     return NextResponse.json(

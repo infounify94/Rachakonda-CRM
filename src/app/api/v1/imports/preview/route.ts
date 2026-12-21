@@ -132,9 +132,13 @@ export async function POST(request: Request) {
       }
     }
 
+    const mappedHeaders = new Set(Object.values(mapping).filter(Boolean) as string[]);
+    const extraColumns = headers.filter((h) => !mappedHeaders.has(h));
+
     return NextResponse.json({
       fileName: file.name,
       headers,
+      extraColumns,
       mapping,
       needsMapping,
       counts: {

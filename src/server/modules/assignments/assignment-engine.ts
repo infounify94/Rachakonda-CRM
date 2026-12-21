@@ -79,8 +79,20 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
       : allowed;
     const membership = { team: { isActive: true }, ...(teams ? {teamId: {in: teams}} : {}) };
     const leads = await tx.lead.findMany({
-      where: { id: { in: leadIds }, ...(allowed ? {assignedTeamId: {in: allowed}} : {}) },
-      orderBy: {id: "asc"},
+      where: {
+        id: { in: leadIds },
+        ...(allowed
+          ? params.pool === "unassigned"
+            ? {
+                OR: [
+                  { assignedTeamId: null, assignedAgentId: null },
+                  { assignedTeamId: { in: allowed } },
+                ],
+              }
+            : { assignedTeamId: { in: allowed } }
+          : {}),
+      },
+      orderBy: { id: "asc" },
     });
 
     const eligibleAgentsRaw = await tx.user.findMany({

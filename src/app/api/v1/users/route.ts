@@ -108,8 +108,17 @@ const invalidManager=()=>NextResponse.json({message:"Select an active manager of
 
 export async function POST(request: Request) {
   if (singleMode()) return NextResponse.json({ error: "DISABLED" }, { status: 404 });
-  const auth = await requireApiAuth(request, { permission: "users:manage" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
+
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(auth.actor.role);
+  if (!isAdmin && !isSupervisor) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "You do not have permission to create staff accounts" },
+      { status: 403 },
+    );
+  }
 
   const body = await request.json().catch(() => null);
   const parsed = createUserSchema.safeParse(body);
@@ -120,7 +129,34 @@ export async function POST(request: Request) {
     );
   }
 
-  if(!await validManager(parsed.data.role,parsed.data.reportingToId))return invalidManager();
+  // Supervisors can ONLY create TELECALLER accounts inside their own led/member team.
+  let effectiveTeamId = parsed.data.teamId ?? null;
+  let effectiveReportingToId = parsed.data.reportingToId ?? null;
+  if (isSupervisor) {
+    if (parsed.data.role !== "TELECALLER") {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "Team Leads can only create Telecaller accounts for their team." },
+        { status: 403 },
+      );
+    }
+    const ownTeams = Array.from(new Set([...auth.actor.ledTeamIds, ...auth.actor.teamIds]));
+    if (ownTeams.length === 0) {
+      return NextResponse.json(
+        { error: "TEAM_REQUIRED", message: "Create your team first before adding Telecaller accounts." },
+        { status: 400 },
+      );
+    }
+    if (!effectiveTeamId) effectiveTeamId = ownTeams[0];
+    if (!ownTeams.includes(effectiveTeamId)) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "You can only add Telecallers to your own team." },
+        { status: 403 },
+      );
+    }
+    effectiveReportingToId = auth.actor.id;
+  }
+
+  if (!await validManager(parsed.data.role, effectiveReportingToId)) return invalidManager();
   const email = parsed.data.email.trim().toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
@@ -148,7 +184,7 @@ export async function POST(request: Request) {
         email,
         phoneE164: phoneNorm?.e164 ?? null,
         passwordHash,
-        reportingToId:parsed.data.reportingToId,
+        reportingToId: effectiveReportingToId,
         role: parsed.data.role,
         isActive: true,
         mustChangePassword: true,
@@ -173,9 +209,9 @@ export async function POST(request: Request) {
       },
     });
 
-    if (parsed.data.teamId) {
+    if (effectiveTeamId) {
       await tx.teamMember.create({
-        data: { teamId: parsed.data.teamId, userId: user.id },
+        data: { teamId: effectiveTeamId, userId: user.id },
       });
     }
 

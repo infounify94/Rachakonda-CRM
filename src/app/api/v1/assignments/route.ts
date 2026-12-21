@@ -43,7 +43,17 @@ export async function POST(request: Request) {
     );
   }
 
-  const scopeWhere = buildLeadScopeWhere(auth.actor);
+  const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const supTeams = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
+  const scopeWhere =
+    isSupervisor && parsed.data.pool === "unassigned"
+      ? {
+          OR: [
+            { assignedAgentId: null, assignedTeamId: null },
+            ...(supTeams.length > 0 ? [{ assignedTeamId: { in: supTeams } }] : []),
+          ],
+        }
+      : buildLeadScopeWhere(auth.actor);
   const permitted = await prisma.lead.findMany({
     where: { AND: [scopeWhere, { id: { in: parsed.data.leadIds } }] },
     select: { id: true },

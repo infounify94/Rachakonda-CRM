@@ -363,3 +363,56 @@ export async function PATCH(
 
   return NextResponse.json({ lead: serializeLeadPhonesForActor(updated, auth.actor) });
 }
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireApiAuth(request, { permission: "leads:delete" });
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const { id } = await context.params;
+  if (!UUID_REGEX.test(id)) {
+    return NextResponse.json({ error: "INVALID_ID", message: "Invalid lead identifier" }, { status: 400 });
+  }
+
+  const existing = await prisma.lead.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      leadCode: true,
+      stage: true,
+      _count: { select: { admissions: true, registrationPayments: true } },
+    },
+  });
+  if (!existing) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "Lead not found" }, { status: 404 });
+  }
+  if (existing.stage === "ADMITTED" || existing._count.admissions > 0 || existing._count.registrationPayments > 0) {
+    return NextResponse.json(
+      { error: "PROTECTED_RECORD", message: "Cannot delete admitted students or leads with payment receipts." },
+      { status: 409 },
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.auditLog.updateMany({ where: { leadId: id }, data: { leadId: null } });
+    await tx.leadAssignment.deleteMany({ where: { leadId: id } });
+    await tx.followUpTask.deleteMany({ where: { leadId: id } });
+    await tx.counsellingBooking.deleteMany({ where: { leadId: id } });
+    await tx.callRecord.deleteMany({ where: { leadId: id } });
+    await tx.lead.delete({ where: { id } });
+    await writeAuditLog(
+      {
+        actorId: auth.actor.id,
+        action: "LEAD_DELETED",
+        entityType: "Lead",
+        summary: `Deleted lead ${existing.leadCode}`,
+        metadata: { leadCode: existing.leadCode },
+      },
+      tx,
+    );
+  });
+
+  return NextResponse.json({ ok: true, deletedId: id, leadCode: existing.leadCode });
+}

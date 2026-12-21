@@ -117,12 +117,18 @@ export async function POST(request: Request) {
         const seenPhones = new Set<string>();
         const yearStr = new Date().getFullYear();
 
+        const mappedHeaders = new Set(Object.values(mapping).filter(Boolean) as string[]);
+        const extraHeaders = headers.filter((h) => !mappedHeaders.has(h));
+
         // Bounded reads and bulk inserts stay below PostgreSQL parameter limits.
         // Keep the entire batch atomic so a failed upload never releases partial data.
         for (let start = 0; start < rows.length; start += 500) {
-          const chunk = rows.slice(start, start + 500).map(row => normalizeImportRow(row, mapping));
+          const rawSlice = rows.slice(start, start + 500);
+          const chunk = rawSlice.map(row => normalizeImportRow(row, mapping));
           const pending = [];
-          for (const item of chunk) {
+          for (let i = 0; i < chunk.length; i++) {
+            const item = chunk[i];
+            const rawRow = rawSlice[i];
             if (!item.valid || !item.primaryPhoneE164) {
               invalidRows++;
               continue;
@@ -132,6 +138,13 @@ export async function POST(request: Request) {
               continue;
             }
             seenPhones.add(item.primaryPhoneE164);
+
+            // Preserve ALL extra/unmapped columns (e.g. State, Hall Ticket, College Code, etc.)
+            const customFields: Record<string, string> = {};
+            for (const h of extraHeaders) {
+              const val = rawRow[h] !== undefined && rawRow[h] !== null ? String(rawRow[h]).trim() : "";
+              if (val) customFields[h] = val.slice(0, 500);
+            }
 
             const courseId = resolveCourseId(item.courseRaw);
             const { score } = computeRuleBasedLeadScore({
@@ -155,6 +168,7 @@ export async function POST(request: Request) {
               preferred_language: item.preferredLanguage, source_id: source?.id ?? null,
               campaign_name: campaignName, import_batch_id: batch.id, consent_notes: consentBasis,
               lead_score: score, notes: item.notes, assigned_team_id: teamId,
+              custom_fields: Object.keys(customFields).length > 0 ? customFields : null,
             });
           }
           if (!pending.length) continue;
@@ -166,12 +180,14 @@ export async function POST(request: Request) {
                 id, lead_code, student_name, guardian_name, contact_person_type, primary_phone_e164,
                 guardian_phone_e164, email, course_id, exam_year, city, district, mandal, village_town,
                 school_college, preferred_college, education_level, coaching_type, preferred_language,
-                source_id, campaign_name, import_batch_id, consent_notes, lead_score, notes, assigned_team_id, updated_at
+                source_id, campaign_name, import_batch_id, consent_notes, lead_score, notes, assigned_team_id,
+                custom_fields, updated_at
               )
               SELECT id, lead_code, student_name, guardian_name, contact_person_type, primary_phone_e164,
                 guardian_phone_e164, email, course_id, exam_year, city, district, mandal, village_town,
                 school_college, preferred_college, education_level, coaching_type, preferred_language,
-                source_id, campaign_name, import_batch_id, consent_notes, lead_score, notes, assigned_team_id, NOW()
+                source_id, campaign_name, import_batch_id, consent_notes, lead_score, notes, assigned_team_id,
+                custom_fields, NOW()
               FROM jsonb_populate_recordset(NULL::leads, ${JSON.stringify(pending)}::jsonb)
               ON CONFLICT (primary_phone_e164) DO UPDATE SET
                 guardian_name = COALESCE(NULLIF(leads.guardian_name,''), EXCLUDED.guardian_name),
@@ -187,6 +203,10 @@ export async function POST(request: Request) {
                 preferred_college = COALESCE(NULLIF(leads.preferred_college,''), EXCLUDED.preferred_college),
                 education_level = COALESCE(NULLIF(leads.education_level,''), EXCLUDED.education_level),
                 campaign_name = COALESCE(NULLIF(leads.campaign_name,''), EXCLUDED.campaign_name),
+                custom_fields = CASE
+                  WHEN EXCLUDED.custom_fields IS NULL THEN leads.custom_fields
+                  ELSE COALESCE(leads.custom_fields, '{}'::jsonb) || EXCLUDED.custom_fields
+                END,
                 notes = CASE WHEN NULLIF(leads.notes,'') IS NULL THEN EXCLUDED.notes
                   WHEN EXCLUDED.notes IS NULL OR strpos(leads.notes,EXCLUDED.notes)>0 THEN leads.notes
                   ELSE leads.notes || chr(10) || '[Import merge]: ' || EXCLUDED.notes END,

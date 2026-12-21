@@ -48,6 +48,8 @@ export default function TeamsPage() {
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [actorRole, setActorRole] = useState<UserRole>("SUPER_ADMIN");
+  const [actorId, setActorId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [issuedCred, setIssuedCred] = useState<IssuedCredential | null>(null);
@@ -75,12 +77,15 @@ export default function TeamsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [uRes, tRes] = await Promise.all([
+      const [uRes, tRes, meRes] = await Promise.all([
         apiFetch<{ users: StaffUser[] }>("/api/v1/users"),
         apiFetch<{ teams: TeamRow[] }>("/api/v1/teams"),
+        apiFetch<{ user: { id: string; role: UserRole } }>("/api/v1/auth/me"),
       ]);
       setUsers(uRes.users);
       setTeams(tRes.teams);
+      setActorRole(meRes.user.role);
+      setActorId(meRes.user.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load staff & teams");
     } finally {
@@ -263,6 +268,9 @@ export default function TeamsPage() {
     }
   };
 
+  const isSupervisor = actorRole === "SUPERVISOR";
+  const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
+
   const loginUrl =
     typeof window !== "undefined" ? `${window.location.origin}/login` : "https://crm.rachakondasolutions.com/login";
 
@@ -270,9 +278,13 @@ export default function TeamsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Teams, Staff & Access Control</h1>
+          <h1 className="text-xl font-semibold text-slate-900">
+            {isSupervisor ? "My Team & Telecallers" : "Teams, Staff & Access Control"}
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Admin-managed accounts only (no public sign-up). Set a custom temporary password or auto-generate one, with forced rotation on first login.
+            {isSupervisor
+              ? "Create your own team and add Telecaller accounts for it. You can set or reset temporary passwords for your team's callers."
+              : "Admin-managed accounts only (no public sign-up). Set a custom temporary password or auto-generate one, with forced rotation on first login."}
           </p>
         </div>
 
@@ -325,8 +337,8 @@ export default function TeamsPage() {
                       <Badge tone="info">{ROLE_LABELS[u.role]}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      {u.role === "SUPER_ADMIN" ? (
-                        "—"
+                      {!isAdmin || u.role === "SUPER_ADMIN" ? (
+                        <span className="text-slate-600">{u.teamMemberships[0]?.team.name ?? "—"}</span>
                       ) : (
                         <select
                           aria-label={"Team for " + u.name}
@@ -344,7 +356,7 @@ export default function TeamsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      {["TELECALLER", "SUPERVISOR"].includes(u.role) ? (
+                      {isAdmin && ["TELECALLER", "SUPERVISOR"].includes(u.role) ? (
                         <select
                           className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                           aria-label={"Reporting To for " + u.name}
@@ -376,33 +388,39 @@ export default function TeamsPage() {
                     <td className="px-4 py-3 tabular-nums text-slate-700">{u._count.sessions}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetTarget(u);
-                            setCustomResetPassword("");
-                            setError(null);
-                          }}
-                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <KeyRound className="h-3 w-3" />
-                          Set / Reset Pwd
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRevokeSessions(u.id, u.email)}
-                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <ShieldOff className="h-3 w-3" />
-                          Revoke Sessions
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(u)}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          {u.isActive ? "Disable" : "Enable"}
-                        </button>
+                        {(isAdmin || (isSupervisor && u.role === "TELECALLER")) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetTarget(u);
+                              setCustomResetPassword("");
+                              setError(null);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            Set / Reset Pwd
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeSessions(u.id, u.email)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <ShieldOff className="h-3 w-3" />
+                              Revoke Sessions
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleActive(u)}
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              {u.isActive ? "Disable" : "Enable"}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -450,21 +468,23 @@ export default function TeamsPage() {
             value={teamName}
             onChange={(e) => setTeamName(e.target.value)}
           />
-          <select
-            aria-label="Team lead"
-            className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3"
-            value={leadUserId}
-            onChange={(e) => setLeadUserId(e.target.value)}
-          >
-            <option value="">No designated lead</option>
-            {users
-              .filter((u) => u.isActive && u.role === "SUPERVISOR")
-              .map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-          </select>
+          {isAdmin && (
+            <select
+              aria-label="Team lead"
+              className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3"
+              value={leadUserId}
+              onChange={(e) => setLeadUserId(e.target.value)}
+            >
+              <option value="">No designated lead</option>
+              {users
+                .filter((u) => u.isActive && u.role === "SUPERVISOR")
+                .map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+            </select>
+          )}
           <button
             type="submit"
             disabled={savingTeam || teamName.trim().length < 2}
@@ -482,24 +502,30 @@ export default function TeamsPage() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
                 <span>Members: {t.members.length}</span>
-                <label className="flex items-center gap-1.5">
-                  <span className="text-slate-500">Lead:</span>
-                  <select
-                    aria-label={"Team lead for " + t.name}
-                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                    value={t.leadUser?.id || ""}
-                    onChange={(e) => changeTeamLead(t.id, e.target.value)}
-                  >
-                    <option value="">No designated lead</option>
-                    {users
-                      .filter((u) => u.isActive && u.role === "SUPERVISOR")
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                {isAdmin ? (
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-slate-500">Lead:</span>
+                    <select
+                      aria-label={"Team lead for " + t.name}
+                      className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                      value={t.leadUser?.id || ""}
+                      onChange={(e) => changeTeamLead(t.id, e.target.value)}
+                    >
+                      <option value="">No designated lead</option>
+                      {users
+                        .filter((u) => u.isActive && u.role === "SUPERVISOR")
+                        .map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="text-slate-600">
+                    Lead: <strong>{t.leadUser?.name ?? (t.leadUser?.id === actorId ? "You" : "—")}</strong>
+                  </span>
+                )}
               </div>
             </div>
           ))}
@@ -568,16 +594,21 @@ export default function TeamsPage() {
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Role</label>
                 <select
-                  value={newUser.role}
+                  value={isSupervisor ? "TELECALLER" : newUser.role}
+                  disabled={isSupervisor}
                   onChange={(e) => setNewUser({ ...newUser, role: e.target.value, reportingToId: "" })}
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs disabled:bg-slate-50"
                 >
                   <option value="TELECALLER">Telecaller</option>
-                  <option value="COUNSELLOR">Counsellor</option>
-                  <option value="SUPERVISOR">Team lead (Supervisor)</option>
-                  <option value="ADMIN">Admin</option>
-                  <option value="MARKETING">Marketing</option>
-                  <option value="AUDITOR">Auditor</option>
+                  {!isSupervisor && (
+                    <>
+                      <option value="COUNSELLOR">Counsellor</option>
+                      <option value="SUPERVISOR">Team lead (Supervisor)</option>
+                      <option value="ADMIN">Admin</option>
+                      <option value="MARKETING">Marketing</option>
+                      <option value="AUDITOR">Auditor</option>
+                    </>
+                  )}
                 </select>
               </div>
               <div>
@@ -591,7 +622,7 @@ export default function TeamsPage() {
               </div>
             </div>
             <div>
-              {["TELECALLER", "SUPERVISOR"].includes(newUser.role) && (
+              {isAdmin && ["TELECALLER", "SUPERVISOR"].includes(newUser.role) && (
                 <label className="mb-2 block text-xs font-medium text-slate-700">
                   Reporting To
                   <select
