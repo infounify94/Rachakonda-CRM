@@ -320,6 +320,8 @@ function LeadsContent() {
   }, [loadLeads]);
 
   const canManageBulk = ["SUPER_ADMIN", "ADMIN", "SUPERVISOR"].includes(actorRole);
+  const canImport = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
+  const canCreateLead = ["SUPER_ADMIN", "ADMIN", "SUPERVISOR"].includes(actorRole);
 
   const toggleSelectAll = () => {
     if (selectedIds.length === items.length) {
@@ -587,7 +589,7 @@ function LeadsContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+          <div className="hidden rounded-lg border border-slate-200 bg-white p-0.5 sm:inline-flex dark:border-slate-700 dark:bg-slate-900">
             <button
               type="button"
               onClick={() => updateParams({ view: null })}
@@ -614,35 +616,39 @@ function LeadsContent() {
             </button>
           </div>
 
-          <Link
-            href="/imports"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            Bulk Import
-          </Link>
+          {canImport && (
+            <Link
+              href="/imports"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Bulk Import
+            </Link>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-          >
-            <Plus className="h-4 w-4" />
-            Add Lead
-          </button>
+          {canCreateLead && (
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+            >
+              <Plus className="h-4 w-4" />
+              Add Lead
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Saved Views Strip */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-          Saved Views:
+      {/* Status Section Tabs — Single-row swipe on mobile, wrapped on desktop */}
+      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+        <span className="hidden text-[11px] font-semibold tracking-wide text-slate-500 uppercase sm:inline dark:text-slate-400">
+          Sections:
         </span>
         {presetViews.map((preset) => (
           <button
             key={preset.label}
             type="button"
             onClick={() => applyPreset(preset.qs)}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
               preset.active
                 ? "bg-[var(--brand-primary)] text-white"
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -918,10 +924,14 @@ function LeadsContent() {
           <div className="p-6">
             <EmptyState
               title="No matching leads found"
-              description="Clear search filters, add a sample lead, or import a student spreadsheet."
+              description={
+                canImport
+                  ? "Clear search filters, add a lead, or import a student spreadsheet."
+                  : "Try clearing filters or grab your next batch from My day."
+              }
               action={
-                <div className="flex items-center justify-center gap-2">
-                  {activeFilterCount > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {(activeFilterCount > 0 || pipeline) && (
                     <button
                       type="button"
                       onClick={clearAllFilters}
@@ -931,14 +941,23 @@ function LeadsContent() {
                       Reset Filters
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setShowAdd(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3.5 py-2 text-xs font-medium text-white"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Add First Lead
-                  </button>
+                  {canCreateLead ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAdd(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3.5 py-2 text-xs font-medium text-white"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Add First Lead
+                    </button>
+                  ) : (
+                    <Link
+                      href="/workspace"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3.5 py-2 text-xs font-medium text-white"
+                    >
+                      Go to My Day
+                    </Link>
+                  )}
                 </div>
               }
             />
@@ -997,7 +1016,87 @@ function LeadsContent() {
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Clean Mobile Student Cards (native feel on phones) */}
+          <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+            {items.map((lead) => {
+              const stageMeta = LEAD_STAGE_META[lead.stage];
+              const isOverdueFollowup =
+                Boolean(lead.nextFollowUpAt) &&
+                new Date(lead.nextFollowUpAt as string).getTime() < Date.now() &&
+                !lead.isDnc &&
+                lead.stage !== "ADMITTED";
+              const dialHref =
+                !lead.phonesMasked && lead.primaryPhoneDisplay
+                  ? `tel:${lead.primaryPhoneDisplay.replace(/[^\d+]/g, "")}`
+                  : null;
+              return (
+                <div key={lead.id} className="flex items-start justify-between gap-3 px-4 py-3.5">
+                  <Link
+                    href={pipeline === "ready" ? `/admissions/new?leadId=${lead.id}` : `/leads/${lead.id}`}
+                    className="min-w-0 flex-1 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {lead.studentName}
+                      </span>
+                      {lead.course && (
+                        <Badge tone={COURSE_TONE[lead.course.code] ?? "neutral"}>{lead.course.code}</Badge>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono text-slate-700 dark:text-slate-300">{lead.primaryPhoneDisplay}</span>
+                      {lead.city ? ` · ${lead.city}` : ""}
+                      {lead.totalCallAttempts > 0 ? ` · ${lead.totalCallAttempts} call${lead.totalCallAttempts === 1 ? "" : "s"}` : " · Untouched"}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {lead.isDnc ? (
+                        <Badge tone="danger">DNC</Badge>
+                      ) : lead.latestInterest ? (
+                        <Badge
+                          tone={
+                            ["HIGHLY_INTERESTED", "INTERESTED", "WANTS_COUNSELLING", "WANTS_DEMO"].includes(lead.latestInterest)
+                              ? "success"
+                              : lead.latestInterest === "NOT_INTERESTED"
+                                ? "danger"
+                                : "info"
+                          }
+                        >
+                          {lead.latestInterest.replaceAll("_", " ")}
+                        </Badge>
+                      ) : lead.latestConnectivity ? (
+                        <Badge tone="warning">{lead.latestConnectivity.replaceAll("_", " ")}</Badge>
+                      ) : (
+                        <Badge tone={stageMeta.tone}>{stageMeta.label}</Badge>
+                      )}
+                      {isOverdueFollowup && (
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+                          Overdue
+                        </span>
+                      )}
+                    </div>
+                  </Link>
+
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {lead.leadScore}
+                    </span>
+                    {dialHref && !lead.isDnc && (
+                      <a
+                        href={dialHref}
+                        aria-label={`Call ${lead.studentName}`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs active:bg-emerald-700"
+                      >
+                        <PhoneCall className="h-4 w-4" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
@@ -1181,6 +1280,7 @@ function LeadsContent() {
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {/* Pagination */}

@@ -3,18 +3,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  GraduationCap,ReceiptIndianRupee,ClipboardCheck,
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  Clock,
   Coffee,
   Flame,
+  GraduationCap,
   MapPin,
   PhoneCall,
+  PhoneMissed,
   PlusCircle,
   Radio,
+  ReceiptIndianRupee,
   RefreshCw,
-  Sparkles,
+  Users,
   WifiOff,
+  XCircle,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
 import { formatEnumLabel, pluralize } from "@/lib/crm-constants";
@@ -39,6 +45,24 @@ interface WorkspaceLead {
   totalCallAttempts: number;
 }
 
+interface RecentCallItem {
+  id: string;
+  leadId: string;
+  leadCode: string;
+  studentName: string;
+  primaryPhoneDisplay: string;
+  courseCode: string | null;
+  district: string | null;
+  stage: string;
+  connectivity: string | null;
+  interest: string | null;
+  whoSpoke: string | null;
+  durationSeconds: number;
+  notes: string | null;
+  startedAt: string;
+  nextFollowUpAt: string | null;
+}
+
 interface WorkspaceResponse {
   agent: {
     id: string;
@@ -47,7 +71,15 @@ interface WorkspaceResponse {
     dailyCallTarget: number;
     availabilityStatus: "ONLINE" | "ON_BREAK" | "OFFLINE";
   };
-  mobile:{ready:number;overdue:number;visits:number;receipts:number;enrolled:number;revenue:number;incentive:number};
+  mobile: {
+    ready: number;
+    overdue: number;
+    visits: number;
+    receipts: number;
+    enrolled: number;
+    revenue: number;
+    incentive: number;
+  };
   pipelineCounts?: {
     remaining: number;
     contacted: number;
@@ -58,6 +90,7 @@ interface WorkspaceResponse {
     declined: number;
     admitted: number;
   };
+  recentCallsToday?: RecentCallItem[];
   today: {
     admissionsToday: number;
     assignedActive: number;
@@ -85,12 +118,37 @@ interface WorkspaceResponse {
   }[];
 }
 
+type DeskTab = "status" | "called" | "queue";
+
+function outcomeTone(connectivity: string | null, interest: string | null): "success" | "warning" | "danger" | "info" | "neutral" {
+  if (interest && ["HIGHLY_INTERESTED", "INTERESTED", "WANTS_COUNSELLING", "WANTS_DEMO"].includes(interest)) return "success";
+  if (interest && ["NOT_INTERESTED", "DO_NOT_CONTACT", "ALREADY_ENROLLED_ELSEWHERE", "WRONG_AUDIENCE"].includes(interest)) return "danger";
+  if (interest === "NEEDS_PARENT_DISCUSSION" || interest === "CALLBACK_REQUESTED") return "info";
+  if (connectivity === "CONNECTED") return "info";
+  if (connectivity) return "warning";
+  return "neutral";
+}
+
+function fmtTimeIst(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
 export default function WorkspacePage() {
   const { showToast } = useUi();
   const [data, setData] = useState<WorkspaceResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [tab, setTab] = useState<DeskTab>("status");
+
   const [requestCount, setRequestCount] = useState("10");
   const [selectedDistrict, setSelectedDistrict] = useState("");
   const [districts, setDistricts] = useState<{ district: string; unassigned: number }[]>([]);
@@ -129,8 +187,10 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     loadWorkspace();
-    const timer = setInterval(()=>{if (!document.hidden) void loadWorkspace()},30000);
-    return ()=>clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadWorkspace();
+    }, 30000);
+    return () => clearInterval(timer);
   }, [loadWorkspace]);
 
   const handleSetAvailability = async (status: "ONLINE" | "ON_BREAK" | "OFFLINE") => {
@@ -168,7 +228,7 @@ export default function WorkspacePage() {
       );
       if (res.autoAssigned && (res.assignedCount ?? 0) > 0) {
         showToast({
-          title: `Assigned ${res.assignedCount} new students${res.district ? ` from ${res.district}` : ""} to your call queue!`,
+          title: `Assigned ${res.assignedCount} new students${res.district ? ` from ${res.district}` : ""}!`,
           tone: "success",
         });
       } else {
@@ -202,464 +262,457 @@ export default function WorkspacePage() {
   if (!data) return null;
 
   const status = data.agent.availabilityStatus;
-  const m=data.mobile;
-  const tiles=[
-    {name:"Start Calling",icon:PhoneCall,href:"/dialer",badge:data.today.pendingUntouched+" untouched",tone:"bg-blue-100 text-blue-700"},
-    {name:"Hot & Follow-Ups",icon:Flame,href:"/urgent",badge:m.overdue+" overdue",tone:"bg-orange-100 text-orange-700"},
-    {name:"Admission Form",icon:GraduationCap,href:"/leads?pipeline=ready",badge:m.ready+" ready",tone:"bg-emerald-100 text-emerald-700"},
-    {name:"Institute Visits",icon:MapPin,href:"/visits?filter=today",badge:m.visits+" today",tone:"bg-violet-100 text-violet-700"},
-    {name:"₹2,500 Receipts",icon:ReceiptIndianRupee,href:"/payments",badge:m.receipts+" pending",tone:"bg-teal-100 text-teal-700"},
-    {name:"My Day & EOD",icon:ClipboardCheck,href:"/eod",badge:data.today.callsCompletedToday+"/"+data.agent.dailyCallTarget+" calls",tone:"bg-indigo-100 text-indigo-700"},
-  ];
+  const m = data.mobile;
+  const pc = data.pipelineCounts ?? {
+    remaining: data.today.pendingUntouched,
+    contacted: data.today.contactedTotal,
+    interested: data.today.interestedToday,
+    parentDiscussion: 0,
+    ready: m.ready,
+    notConnected: 0,
+    declined: 0,
+    admitted: data.today.admissionsToday,
+  };
+  const recentCalls = data.recentCallsToday ?? [];
   const completedRatio =
     data.agent.dailyCallTarget > 0
       ? Math.min(100, Math.round((data.today.callsCompletedToday / data.agent.dailyCallTarget) * 100))
       : 0;
+  const readyToFetch = data.leadQuota.eligibleForMoreLeads && !data.leadQuota.hasPendingRequest;
+  const totalUnassigned = districts.reduce((s, d) => s + d.unassigned, 0);
 
   return (
-    <div className="space-y-5 pb-10 lg:pb-0">
-      {/* Header + Thumb-Friendly Status Switcher */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto max-w-6xl space-y-4 pb-6 lg:space-y-5">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
             My day
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-            {data.agent.name} · Call from your mobile and log each outcome.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {data.agent.name} · {data.today.assignedActive} active students assigned
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => handleSetAvailability("ONLINE")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                status === "ONLINE"
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              Online
-            </button>
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => handleSetAvailability("ON_BREAK")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                status === "ON_BREAK"
-                  ? "bg-amber-500 text-slate-950 shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <Coffee className="h-3.5 w-3.5" aria-hidden="true" />
-              Break
-            </button>
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => handleSetAvailability("OFFLINE")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                status === "OFFLINE"
-                  ? "bg-slate-800 text-white shadow-xs dark:bg-slate-700"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-              Offline
-            </button>
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
+            {(
+              [
+                { id: "ONLINE", label: "Online", icon: Radio, active: "bg-emerald-600 text-white" },
+                { id: "ON_BREAK", label: "Break", icon: Coffee, active: "bg-amber-500 text-slate-950" },
+                { id: "OFFLINE", label: "Off", icon: WifiOff, active: "bg-slate-800 text-white dark:bg-slate-700" },
+              ] as const
+            ).map(({ id, label, icon: Icon, active }) => (
+              <button
+                key={id}
+                type="button"
+                disabled={busyAction}
+                onClick={() => handleSetAvailability(id)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                  status === id ? active : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {label}
+              </button>
+            ))}
           </div>
-
           <button
             type="button"
             onClick={loadWorkspace}
             aria-label="Refresh workspace"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
-
         </div>
       </div>
 
       {error && <ErrorNotice message={error} onRetry={loadWorkspace} />}
 
-      <nav aria-label="Daily tasks" className="grid grid-cols-2 gap-2.5 md:hidden">
-        {tiles.map(({name,icon:Icon,href,badge,tone})=><Link key={name} href={href} className="crm-card flex min-h-28 min-w-0 flex-col items-start gap-2 p-3 active:ring-2 active:ring-blue-500">
-          <div className="flex w-full flex-wrap items-center justify-between gap-1"><span className={`rounded-lg p-2 ${tone}`}><Icon className="size-5"/></span>
-          <span className="text-[11px] font-semibold tabular-nums">{badge}</span></div>
-          <strong className="text-sm leading-tight">{name}</strong>
-          {href==="/eod" && <span className="text-[11px] leading-4">₹{m.revenue.toLocaleString("en-IN")} revenue · ₹{m.incentive} est. incentive</span>}
-          {href==="/payments" && <span className="text-xs">Upload fee proof</span>}
-        </Link>)}
-      </nav>
-      <section className="hidden md:block rounded-2xl bg-blue-950 p-4 text-white sm:p-5">
-        <h2 className="font-semibold">Your calling queue</h2>
-        <p className="mt-1 text-sm text-blue-100">Check due callbacks first. Call from your mobile, return here and save the result, duration and next step. Calls are logged manually.</p>
-        <p className="mt-3 text-sm font-semibold">{data.today.pendingUntouched ? `${data.today.pendingUntouched} students still need a first attempt` : data.leadQuota.hasPendingRequest ? "Batch requested · awaiting approval" : "Ready for your next batch"}</p>
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm font-semibold">
-          {!data.today.pendingUntouched && !data.leadQuota.hasPendingRequest && <a href="#request-batch" className="rounded-lg bg-emerald-600 px-4 py-3">Get Next 10 or 20</a>}
-          <Link className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-4 text-blue-950" href="/dialer"><PhoneCall className="size-4"/>Start calling</Link>
-          <Link className="rounded-lg border border-blue-400 px-3 py-3" href="/follow-ups">Callbacks ({data.today.pendingFollowUps})</Link>
-          <Link className="px-3 py-3 underline underline-offset-4" href="/calls">My call log</Link>
-        </div>
-      </section>
-
-      {/* My Students by Status — Quick Jump Sections */}
-      {data.pipelineCounts && (
-        <section className="crm-card p-4">
-          <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
-              My Students by Status
-            </h2>
-            <Link href="/leads" className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
-              View All →
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-            {[
-              { label: "Untouched", value: data.pipelineCounts.remaining, href: "/leads?pipeline=remaining", tone: "text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300" },
-              { label: "Contacted", value: data.pipelineCounts.contacted, href: "/leads?pipeline=contacted", tone: "text-slate-800 bg-slate-50 border-slate-200 dark:bg-slate-800/60 dark:border-slate-700 dark:text-slate-200" },
-              { label: "Interested", value: data.pipelineCounts.interested, href: "/leads?pipeline=interested", tone: "text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300" },
-              { label: "Parent Call", value: data.pipelineCounts.parentDiscussion, href: "/leads?pipeline=parent_discussion", tone: "text-indigo-700 bg-indigo-50 border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300" },
-              { label: "Ready Form", value: data.pipelineCounts.ready, href: "/leads?pipeline=ready", tone: "text-blue-700 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-800 dark:text-blue-300" },
-              { label: "Not Conn.", value: data.pipelineCounts.notConnected, href: "/leads?pipeline=not_connected", tone: "text-orange-700 bg-orange-50 border-orange-200 dark:bg-orange-950/40 dark:border-orange-800 dark:text-orange-300" },
-              { label: "Not Inter.", value: data.pipelineCounts.declined, href: "/leads?pipeline=declined", tone: "text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300" },
-              { label: "Admitted", value: data.pipelineCounts.admitted, href: "/admissions", tone: "text-teal-700 bg-teal-50 border-teal-200 dark:bg-teal-950/40 dark:border-teal-800 dark:text-teal-300" },
-            ].map((s) => (
-              <Link
-                key={s.label}
-                href={s.href}
-                className={`flex flex-col rounded-xl border px-3 py-2 transition hover:shadow-xs ${s.tone}`}
-              >
-                <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{s.label}</span>
-                <span className="mt-0.5 text-lg font-bold tabular-nums">{s.value}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
+      {/* Overdue Alert Banner (only shown when action needed) */}
+      {m.overdue > 0 && (
+        <Link
+          href="/follow-ups?bucket=overdue"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            {pluralize(m.overdue, "overdue callback")} need attention
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] underline">
+            Open <ArrowRight className="h-3 w-3" />
+          </span>
+        </Link>
       )}
 
-      {/* Today's Scorecard Bento Grid */}
-      <div className="hidden gap-3 md:grid md:grid-cols-3 lg:grid-cols-6">
-        <Link href="/admissions?days=1"><MetricTile label="Admissions today" value={data.today.admissionsToday} tone="emerald" /></Link>
-        <MetricTile
-          label="Untouched"
-          value={data.today.pendingUntouched}
-          tone={data.today.pendingUntouched > 0 ? "amber" : "emerald"}
-        />
-        <Link href="/calls"><MetricTile label="Calls logged" value={data.today.callsCompletedToday} /></Link>
-        <MetricTile label="Connected" value={data.today.connectedToday} tone="blue" />
-        <MetricTile label="Interested" value={data.today.interestedToday} tone="emerald" />
-        <MetricTile label="Callbacks due within 24h" value={data.today.pendingFollowUps} />
-      </div>
+      {/* Primary Hero Card: Daily Progress + Primary Action (Call OR Get Next Batch by District) */}
+      <section className="overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-[#0f1d3d] to-[#172f6d] p-4 text-white shadow-lg sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-medium tracking-wide text-blue-200 uppercase">
+              Today&apos;s Progress
+            </div>
+            <div className="mt-0.5 flex items-baseline gap-2">
+              <span className="text-2xl font-bold tabular-nums sm:text-3xl">
+                {data.today.callsCompletedToday}
+              </span>
+              <span className="text-xs text-slate-300">
+                / {data.agent.dailyCallTarget} calls ({completedRatio}%)
+              </span>
+            </div>
+          </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left / Primary Focus Column */}
-        <div className="space-y-5 lg:col-span-8">
-          {data.nextLead ? (
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white shadow-lg sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/30 bg-blue-500/15 px-3 py-1 text-[11px] font-semibold text-blue-200">
-                  <Flame className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  Next Student to Call
-                </span>
-                <span className="mono-code rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-slate-700">
-                  Score {data.nextLead.leadScore}/100
-                </span>
+          <div className="grid grid-cols-4 gap-2 text-center sm:gap-3">
+            {[
+              { label: "Conn.", value: data.today.connectedToday, color: "text-sky-300" },
+              { label: "Int.", value: data.today.interestedToday, color: "text-emerald-300" },
+              { label: "Min", value: data.today.talkMinutesToday, color: "text-amber-300" },
+              { label: "Admit", value: data.today.admissionsToday, color: "text-teal-300" },
+            ].map((k) => (
+              <div key={k.label} className="rounded-xl bg-white/8 px-2.5 py-1.5 backdrop-blur-xs">
+                <div className={`text-sm font-bold tabular-nums sm:text-base ${k.color}`}>{k.value}</div>
+                <div className="text-[10px] text-slate-300">{k.label}</div>
               </div>
+            ))}
+          </div>
+        </div>
 
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <h2 className="text-2xl font-bold tracking-tight text-white">
-                    {data.nextLead.studentName}
-                  </h2>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
-                    <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-blue-300">
-                      {data.nextLead.courseCode ?? "General"}
-                    </span>
-                    <span>{data.nextLead.preferredLanguage}</span>
-                    {data.nextLead.city && (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3 w-3 text-slate-400" />
-                        {data.nextLead.city}
-                      </span>
-                    )}
-                    <span className="text-slate-400">
-                      {pluralize(data.nextLead.totalCallAttempts, "prior call")}
-                    </span>
-                  </p>
+        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width] duration-300"
+            style={{ width: `${completedRatio}%` }}
+          />
+        </div>
+
+        {/* Action Slot: Call Next Student OR Instant District Auto-Assign */}
+        <div className="mt-4 border-t border-white/10 pt-4">
+          {data.today.pendingUntouched > 0 ? (
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-amber-300">
+                  {data.today.pendingUntouched} untouched student{data.today.pendingUntouched === 1 ? "" : "s"} left in your queue
                 </div>
-
-                <div className="rounded-xl bg-slate-900 px-3.5 py-2 ring-1 ring-slate-800">
-                  <div className="text-[10px] font-medium text-slate-400">Primary Number</div>
-                  <div className="mono-code text-sm font-semibold text-white">
-                    {data.nextLead.primaryPhoneDisplay}
+                {data.nextLead && (
+                  <div className="mt-0.5 truncate text-xs text-slate-200">
+                    Next: <strong>{data.nextLead.studentName}</strong> ·{" "}
+                    <span className="mono-code text-slate-300">{data.nextLead.primaryPhoneDisplay}</span>
+                    {data.nextLead.city ? ` · ${data.nextLead.city}` : ""}
                   </div>
-                </div>
+                )}
               </div>
-
-              {/* Thumb-Friendly Mobile & Desktop Action Buttons */}
-              <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <Link
-                  href={`/leads/${data.nextLead.id}`}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400"
-                >
-                  <PhoneCall className="h-4 w-4" />
-                  Call & Log Outcome
-                </Link>
+              <div className="flex gap-2">
                 <Link
                   href="/dialer"
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
+                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400 sm:flex-initial sm:text-sm"
                 >
-                  <Sparkles className="h-4 w-4 text-blue-400" />
-                  Open call list
+                  <PhoneCall className="h-4 w-4" />
+                  Start Calling ({data.today.pendingUntouched})
                 </Link>
+                <Link
+                  href="/follow-ups"
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-white hover:bg-white/20"
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  {data.today.pendingFollowUps}
+                </Link>
+              </div>
+            </div>
+          ) : readyToFetch ? (
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-emerald-300">
+                Queue clear! Pick your district zone and load the next batch instantly:
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select
+                  value={selectedDistrict}
+                  onChange={(e) => handleDistrictChange(e.target.value)}
+                  disabled={busyAction}
+                  aria-label="Choose district zone"
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
+                >
+                  <option value="">
+                    Any District ({totalUnassigned.toLocaleString("en-IN")})
+                  </option>
+                  {districts.map((d) => (
+                    <option key={d.district} value={d.district}>
+                      {d.district} ({d.unassigned.toLocaleString("en-IN")})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <select
+                    value={requestCount}
+                    onChange={(e) => setRequestCount(e.target.value)}
+                    disabled={busyAction}
+                    aria-label="Batch size"
+                    className="h-11 w-24 shrink-0 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-semibold text-white"
+                  >
+                    <option value="10">10</option>
+                    <option value="20">20</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleRequestLeads}
+                    className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 sm:flex-initial"
+                  >
+                    <PlusCircle className="h-4 w-4 shrink-0" />
+                    {busyAction ? "Assigning…" : `Get ${requestCount} Leads`}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
-            <div className="crm-card p-6">
-              <EmptyState
-                title="No calls due right now"
-                description="Review scheduled callbacks or request more leads."
-                action={
-                  <Link
-                    href="/follow-ups"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white"
-                  >
-                    <CalendarClock className="h-4 w-4" />
-                    Check Callbacks
-                  </Link>
-                }
-              />
+            <div className="flex items-center justify-between gap-2 text-xs text-amber-200">
+              <span>{data.leadQuota.eligibilityReason}</span>
+              <Badge tone="warning">Pending Review</Badge>
             </div>
           )}
+        </div>
+      </section>
 
-          {/* Request Fresh Batch */}
-          <div id="request-batch" className="crm-card p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Request Fresh Batch
-              </h2>
-              <Badge tone={data.leadQuota.eligibleForMoreLeads ? "success" : "neutral"}>
-                {data.leadQuota.eligibleForMoreLeads ? "Eligible" : "In Progress"}
-              </Badge>
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              {data.leadQuota.eligibilityReason}
-            </p>
+      {/* Clean Mobile-First Tabs: Status Breakdown | Who I Called Today | Up Next */}
+      <div className="flex gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-900">
+        {(
+          [
+            { id: "status", label: "By Status", icon: Users },
+            { id: "called", label: `Called Today (${recentCalls.length})`, icon: CheckCircle2 },
+            { id: "queue", label: `Queue (${data.queue.length})`, icon: PhoneCall },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+              tab === id
+                ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{label}</span>
+          </button>
+        ))}
+      </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <select
-                value={selectedDistrict}
-                onChange={(e) => handleDistrictChange(e.target.value)}
-                disabled={busyAction || data.leadQuota.hasPendingRequest}
-                aria-label="Choose district zone"
-                className="h-11 min-w-[160px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="">
-                  Any District ({districts.reduce((s, d) => s + d.unassigned, 0).toLocaleString("en-IN")})
-                </option>
-                {districts.map((d) => (
-                  <option key={d.district} value={d.district}>
-                    {d.district} ({d.unassigned.toLocaleString("en-IN")})
-                  </option>
-                ))}
-              </select>
-              <select
-                value={requestCount}
-                onChange={(e) => setRequestCount(e.target.value)}
-                disabled={busyAction || data.leadQuota.hasPendingRequest}
-                aria-label="Number of leads to request"
-                className="h-11 w-28 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="10">10 leads</option>
-                <option value="20">20 leads</option>
-              </select>
-              <button
-                type="button"
-                disabled={
-                  busyAction ||
-                  !data.leadQuota.eligibleForMoreLeads ||
-                  data.leadQuota.hasPendingRequest
-                }
-                onClick={handleRequestLeads}
-                className="inline-flex min-h-11 min-w-[180px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
-              >
-                <PlusCircle className="h-3.5 w-3.5 shrink-0" />
-                {data.leadQuota.hasPendingRequest
-                  ? "Pending Review"
-                  : selectedDistrict
-                    ? `Get ${requestCount} (${selectedDistrict})`
-                    : `Get Next ${requestCount} Students`}
-              </button>
-            </div>
+      {/* TAB 1: Clear Pending vs Contacted Breakdown */}
+      {tab === "status" && (
+        <div className="space-y-4">
+          <StatusGroup
+            title="Pending to Call"
+            items={[
+              { label: "Untouched", value: pc.remaining, sub: "Not dialed yet", href: "/leads?pipeline=remaining", icon: Clock, tone: "border-l-amber-500 text-amber-700 dark:text-amber-300" },
+              { label: "Callbacks", value: data.today.pendingFollowUps, sub: "Due next 24h", href: "/follow-ups", icon: CalendarClock, tone: "border-l-blue-500 text-blue-700 dark:text-blue-300" },
+              { label: "Not Conn.", value: pc.notConnected, sub: "Retry later", href: "/leads?pipeline=not_connected", icon: PhoneMissed, tone: "border-l-orange-500 text-orange-700 dark:text-orange-300" },
+            ]}
+          />
+          <StatusGroup
+            title="Contacted & In Progress"
+            items={[
+              { label: "All Contacted", value: pc.contacted, sub: "Saved outcome", href: "/leads?pipeline=contacted", icon: CheckCircle2, tone: "border-l-slate-500 text-slate-700 dark:text-slate-300" },
+              { label: "Interested", value: pc.interested, sub: "Warm / hot", href: "/leads?pipeline=interested", icon: Flame, tone: "border-l-emerald-500 text-emerald-700 dark:text-emerald-300" },
+              { label: "Parent Call", value: pc.parentDiscussion, sub: "Need guardian", href: "/leads?pipeline=parent_discussion", icon: Users, tone: "border-l-indigo-500 text-indigo-700 dark:text-indigo-300" },
+              { label: "Ready Form", value: pc.ready, sub: "Fill when ready", href: "/leads?pipeline=ready", icon: GraduationCap, tone: "border-l-sky-500 text-sky-700 dark:text-sky-300" },
+            ]}
+          />
+          <StatusGroup
+            title="Closed & Payments"
+            items={[
+              { label: "Not Inter.", value: pc.declined, sub: "Declined / other", href: "/leads?pipeline=declined", icon: XCircle, tone: "border-l-rose-500 text-rose-700 dark:text-rose-300" },
+              { label: "Visits Today", value: m.visits, sub: "Campus walk-ins", href: "/visits?filter=today", icon: MapPin, tone: "border-l-violet-500 text-violet-700 dark:text-violet-300" },
+              { label: "Receipts", value: m.receipts, sub: "Pending check", href: "/payments", icon: ReceiptIndianRupee, tone: "border-l-teal-500 text-teal-700 dark:text-teal-300" },
+              { label: "Admitted", value: pc.admitted, sub: "Confirmed", href: "/admissions", icon: GraduationCap, tone: "border-l-emerald-600 text-emerald-700 dark:text-emerald-300" },
+            ]}
+          />
 
-            {data.recentRequests.length > 0 && (
-              <div className="mt-4 space-y-2 border-t border-[var(--border-default)] pt-3">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Recent Requests
-                </div>
-                {data.recentRequests.slice(0, 3).map((req) => (
-                  <div
-                    key={req.id}
-                    className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300"
-                  >
-                    <span>
-                      {req.requestedCount} asked
-                      {req.status === "APPROVED" ? ` · ${req.assignedCount} assigned` : ""}
-                    </span>
-                    <Badge
-                      tone={
-                        req.status === "APPROVED"
-                          ? "success"
-                          : req.status === "REJECTED"
-                            ? "danger"
-                            : "warning"
-                      }
-                    >
-                      {formatEnumLabel(req.status)}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
-            )}
+          {/* Compact Recent Incentive & EOD Bar */}
+          <div className="crm-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+            <span className="text-slate-600 dark:text-slate-300">
+              Revenue: <strong className="text-slate-900 dark:text-white">₹{m.revenue.toLocaleString("en-IN")}</strong> · Est. Incentive:{" "}
+              <strong className="text-emerald-700 dark:text-emerald-400">₹{m.incentive.toLocaleString("en-IN")}</strong>
+            </span>
+            <Link href="/eod" className="font-semibold text-blue-600 hover:underline dark:text-blue-400">
+              My EOD Summary →
+            </Link>
           </div>
-          <div className="flex justify-between text-sm font-semibold text-blue-600 md:hidden">
-            <Link href="/calls">My call log</Link><Link href="/follow-ups">All callbacks</Link><Link href="/admissions?days=1">{m.enrolled} enrolled</Link>
-          </div>
-          {/* Mobile-Friendly Upcoming Queue Cards */}
-          <div className="crm-card overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] px-5 py-3.5">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Your Priority Queue ({data.queue.length})
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Sorted by lead score and freshness
-                </p>
-              </div>
-              <Link
-                href="/leads"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
-              >
-                All Leads <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
+        </div>
+      )}
 
-            {data.queue.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                Queue is currently empty.
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border-default)]">
-                {data.queue.slice(0, 8).map((lead) => (
-                  <Link
-                    key={lead.id}
-                    href={`/leads/${lead.id}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-5"
-                  >
+      {/* TAB 2: Who I Contacted Today */}
+      {tab === "called" && (
+        <div className="crm-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--border-default)] px-4 py-3">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Students Called Today ({recentCalls.length})
+            </h2>
+            <Link href="/calls" className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
+              Full Log →
+            </Link>
+          </div>
+          {recentCalls.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              No calls logged today yet. Tap <strong>Start Calling</strong> above to begin.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-default)]">
+              {recentCalls.map((c) => (
+                <Link
+                  key={c.id}
+                  href={`/leads/${c.leadId}`}
+                  className="block px-4 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                >
+                  <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {lead.studentName}
+                          {c.studentName}
                         </span>
-                        <Badge tone="info">{lead.courseCode ?? "Gen"}</Badge>
+                        {c.courseCode && <Badge tone="neutral">{c.courseCode}</Badge>}
                       </div>
-                      <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                        <span className="mono-code">{lead.primaryPhoneDisplay}</span> ·{" "}
-                        {lead.preferredLanguage}
-                        {lead.city ? ` · ${lead.city}` : ""}
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="mono-code">{c.primaryPhoneDisplay}</span>
+                        {c.whoSpoke && c.whoSpoke !== "UNKNOWN" ? ` · Spoke: ${formatEnumLabel(c.whoSpoke)}` : ""}
+                        {c.durationSeconds > 0 ? ` · ${Math.max(1, Math.round(c.durationSeconds / 60))}m` : ""}
+                        {c.district ? ` · ${c.district}` : ""}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2.5">
-                      <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                        {lead.leadScore}
-                      </span>
-                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                        <PhoneCall className="h-3.5 w-3.5" />
-                      </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <Badge tone={outcomeTone(c.connectivity, c.interest)}>
+                        {formatEnumLabel(c.interest ?? c.connectivity)}
+                      </Badge>
+                      <span className="text-[10px] text-slate-400">{fmtTimeIst(c.startedAt)} IST</span>
                     </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right / Quota & Callbacks Column */}
-        <div className="space-y-5 lg:col-span-4">
-          {/* Progress Bar Card */}
-          <div className="crm-card p-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Daily call target
-              </h2>
-              <span className="text-sm font-bold tabular-nums text-blue-600 dark:text-blue-400">
-                {completedRatio}%
-              </span>
+                  </div>
+                  {c.notes && (
+                    <p className="mt-1.5 line-clamp-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                      {c.notes}
+                    </p>
+                  )}
+                </Link>
+              ))}
             </div>
-            <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-blue-600 transition-[width] duration-300"
-                style={{ width: `${completedRatio}%` }}
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Upcoming Priority Queue */}
+      {tab === "queue" && (
+        <div className="crm-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--border-default)] px-4 py-3">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Up Next in Queue ({data.queue.length})
+            </h2>
+            <Link href="/dialer" className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
+              Open Call List →
+            </Link>
+          </div>
+          {data.queue.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title="Queue is empty"
+                description="Pick a district zone in the card above to load your next 10 or 20 students."
               />
             </div>
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {data.today.callsCompletedToday} of {data.agent.dailyCallTarget} calls logged today
-            </p>
-          </div>
-
-          {/* Pending Callbacks Shortcut */}
-          <Link
-            href="/follow-ups"
-            className="crm-card flex items-center justify-between gap-3 p-5 hover:border-blue-400 dark:hover:border-blue-700"
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                <CalendarClock className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {pluralize(data.today.pendingFollowUps, "Pending Callback")}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Tap to review due & overdue follow-ups
-                </div>
-              </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-default)]">
+              {data.queue.map((lead) => (
+                <Link
+                  key={lead.id}
+                  href={`/leads/${lead.id}`}
+                  className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {lead.studentName}
+                      </span>
+                      <Badge tone="info">{lead.courseCode ?? "Gen"}</Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="mono-code">{lead.primaryPhoneDisplay}</span> · {lead.preferredLanguage}
+                      {lead.city ? ` · ${lead.city}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      {lead.leadScore}
+                    </span>
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <PhoneCall className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
+                </Link>
+              ))}
             </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-
-
+          )}
         </div>
-      </div>
+      )}
+
+      {/* Recent Batch History (collapsed cleanly so mobile stays crisp) */}
+      {data.recentRequests.length > 0 && (
+        <details className="crm-card px-4 py-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+            Recent Batch Assignments ({data.recentRequests.length})
+          </summary>
+          <div className="mt-2.5 space-y-2 border-t border-[var(--border-default)] pt-2.5">
+            {data.recentRequests.slice(0, 5).map((req) => (
+              <div key={req.id} className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                <span>
+                  {req.requestedCount} asked{req.status === "APPROVED" ? ` · ${req.assignedCount} assigned` : ""}
+                </span>
+                <Badge tone={req.status === "APPROVED" ? "success" : req.status === "REJECTED" ? "danger" : "warning"}>
+                  {formatEnumLabel(req.status)}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
 
-function MetricTile({
-  label,
-  value,
-  tone = "default",
+function StatusGroup({
+  title,
+  items,
 }: {
-  label: string;
-  value: string | number;
-  tone?: "default" | "blue" | "emerald" | "amber";
+  title: string;
+  items: {
+    label: string;
+    value: number;
+    sub: string;
+    href: string;
+    icon: React.ComponentType<{ className?: string }>;
+    tone: string;
+  }[];
 }) {
-  const valueClass = {
-    default: "text-slate-900 dark:text-slate-100",
-    blue: "text-blue-600 dark:text-blue-400",
-    emerald: "text-emerald-600 dark:text-emerald-400",
-    amber: "text-amber-600 dark:text-amber-400",
-  }[tone];
-
   return (
-    <div className="crm-card p-3.5 sm:p-4">
-      <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{label}</div>
-      <div className={`mt-1 text-2xl font-bold tabular-nums ${valueClass}`}>{value}</div>
-    </div>
+    <section className="space-y-2">
+      <h2 className="px-0.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+        {title}
+      </h2>
+      <div className={`grid grid-cols-2 gap-2.5 ${items.length >= 4 ? "lg:grid-cols-4" : "sm:grid-cols-3"}`}>
+        {items.map(({ label, value, sub, href, icon: Icon, tone }) => (
+          <Link
+            key={label}
+            href={href}
+            className={`crm-card flex items-center justify-between gap-2 border-l-4 p-3.5 transition hover:shadow-sm active:scale-[0.99] ${tone}`}
+          >
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">{label}</div>
+              <div className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">{sub}</div>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-0.5">
+              <Icon className="h-3.5 w-3.5 opacity-60" />
+              <span className="text-xl font-bold leading-none tabular-nums text-slate-900 dark:text-white">
+                {value}
+              </span>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

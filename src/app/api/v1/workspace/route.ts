@@ -147,7 +147,7 @@ export async function GET(request: Request) {
 
   const today={gte:startOfToday,lt:new Date(startOfToday.getTime()+86400000)};
   const caller=auth.actor.id;
-  const [ready,overdue,visits,attended,enrolled,approved,receipts,interestedTotal,parentDiscussionTotal,notConnectedTotal,declinedTotal]=await Promise.all([
+  const [ready,overdue,visits,attended,enrolled,approved,receipts,interestedTotal,parentDiscussionTotal,notConnectedTotal,declinedTotal,recentCallsRaw]=await Promise.all([
     prisma.lead.count({where:{AND:[leadWhere,readyWhere],admissionFormSubmittedAt:null}}),
     prisma.followUpTask.count({where:{assignedToId:caller,status:"PENDING",dueAt:{lt:new Date()},lead:leadWhere}}),
     prisma.counsellingBooking.count({where:{lead:leadWhere,scheduledAt:today}}),
@@ -160,7 +160,47 @@ export async function GET(request: Request) {
     prisma.lead.count({where:{...leadWhere,latestInterest:"NEEDS_PARENT_DISCUSSION"}}),
     prisma.lead.count({where:{...leadWhere,latestConnectivity:{in:["NO_ANSWER","BUSY","SWITCHED_OFF","NOT_REACHABLE","OUT_OF_COVERAGE","CALL_DECLINED","INVALID_NUMBER","CALL_DROPPED"]}}}),
     prisma.lead.count({where:{...leadWhere,latestInterest:{in:["NOT_INTERESTED","ALREADY_ENROLLED_ELSEWHERE","NOT_ELIGIBLE","WRONG_AUDIENCE"]}}}),
+    prisma.callRecord.findMany({
+      where: {
+        ...(isTelecaller ? { agentId: auth.actor.id } : { lead: leadWhere }),
+        startedAt: { gte: startOfToday },
+        ...loggedCall,
+      },
+      include: {
+        lead: {
+          select: {
+            id: true,
+            leadCode: true,
+            studentName: true,
+            primaryPhoneE164: true,
+            district: true,
+            stage: true,
+            nextFollowUpAt: true,
+            course: { select: { code: true } },
+          },
+        },
+      },
+      orderBy: { startedAt: "desc" },
+      take: 15,
+    }),
   ]);
+  const recentCallsToday = recentCallsRaw.map((c) => ({
+    id: c.id,
+    leadId: c.lead.id,
+    leadCode: c.lead.leadCode,
+    studentName: c.lead.studentName,
+    primaryPhoneDisplay: formatPhoneDisplay(c.lead.primaryPhoneE164, !canUnmask),
+    courseCode: c.lead.course?.code ?? null,
+    district: c.lead.district,
+    stage: c.lead.stage,
+    connectivity: c.connectivityDisposition,
+    interest: c.interestDisposition,
+    whoSpoke: c.whoSpoke,
+    durationSeconds: c.connectedDurationSeconds ?? 0,
+    notes: c.agentNotes,
+    startedAt: c.startedAt,
+    nextFollowUpAt: c.lead.nextFollowUpAt,
+  }));
   return NextResponse.json({
     mobile:{ready,overdue,visits,receipts,enrolled,revenue:approved._sum.amountInr??0,
       incentive:estimate(attended,enrolled,user?.incentivePerVisitInr??0,user?.incentivePerAdmissionInr??0)},
@@ -174,6 +214,7 @@ export async function GET(request: Request) {
       declined: declinedTotal,
       admitted: admissions.total,
     },
+    recentCallsToday,
     agent: user,
     today: {
       admissionsToday: admissions.total,
