@@ -140,7 +140,7 @@ export function CommandSearch() {
                               {lead.studentName}
                             </div>
                             <div className="mono-code text-[11px] text-[var(--text-muted)]">
-                              {lead.primaryPhoneDisplay} · {lead.leadCode}
+                              {lead.primaryPhoneDisplay}
                             </div>
                           </div>
                         </div>

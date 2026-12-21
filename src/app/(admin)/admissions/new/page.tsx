@@ -73,7 +73,7 @@ export default function AdmissionForm(){
         <Link href={`/leads/${lead.id}`} className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
           ← Back to student profile
         </Link>
-        <h1 className="text-xl font-bold">Admission form · {lead.leadCode}</h1>
+        <h1 className="text-xl font-bold">Admission form · {lead.studentName}</h1>
         <p className="mt-0.5 text-xs text-slate-600">
           Student not ready right now? You can leave this page safely — they remain saved under <strong>My leads → Ready for Form</strong>.
         </p>

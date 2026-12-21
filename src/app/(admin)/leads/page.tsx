@@ -1161,10 +1161,11 @@ function LeadsContent() {
                             {lead.leadScore}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {lead.leadCode}
-                          {lead.guardianName ? ` · Parent: ${lead.guardianName}` : ""}
-                        </p>
+                        {lead.guardianName && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Parent: {lead.guardianName}
+                          </p>
+                        )}
                       </td>
 
                       <td className="px-3 py-3 whitespace-nowrap">

@@ -408,7 +408,9 @@ export default function PowerDialerPage() {
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 px-2.5 py-0.5 font-semibold text-blue-200">
                     <Sparkles className="h-3 w-3" /> Score {currentLead.leadScore}
                   </span>
-                  <span className="mono-code text-slate-400">{currentLead.leadCode}</span>
+                  <span className="text-[11px] font-medium text-slate-300">
+                    {currentLead.district || currentLead.city || currentLead.preferredLanguage}
+                  </span>
                 </div>
 
                 <h2 className="mt-3 text-2xl font-bold tracking-tight text-white">

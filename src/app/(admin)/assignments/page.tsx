@@ -608,8 +608,7 @@ export default function AssignmentsPage() {
                       />
                     </td>
                     <td className="px-4 py-2.5 font-medium text-slate-900">
-                      {lead.studentName}{" "}
-                      <span className="mono-code text-slate-500">({lead.leadCode})</span>
+                      {lead.studentName}
                       {Boolean(lead.customFields && (lead.customFields as Record<string, unknown>).deletionFlag) && (
                         <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
                           Flagged Delete

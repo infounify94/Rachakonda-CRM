@@ -231,7 +231,7 @@ export default function PaymentsPage() {
             >
               {leads.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.studentName} ({l.course?.code ?? "Gen"} · {l.leadCode})
+                  {l.studentName} ({l.course?.code ?? "Gen"})
                 </option>
               ))}
             </select>
@@ -350,7 +350,7 @@ export default function PaymentsPage() {
                           {p.lead.studentName}
                         </Link>
                         <div className="text-[11px] text-slate-500">
-                          {p.lead.course?.code ?? "Gen"} · {p.lead.leadCode}
+                          {p.lead.course?.code ?? "Gen"}
                         </div>
                       </td>
                       <td className="px-3 py-3">
