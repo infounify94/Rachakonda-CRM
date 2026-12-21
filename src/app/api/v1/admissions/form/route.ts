@@ -1,3 +1,4 @@
+import {after} from "next/server";
 import {randomBytes} from "node:crypto";
 import {prisma} from "@/lib/prisma";
 import {buildLeadScopeWhere,requireApiAuth} from "@/server/auth/rbac";
@@ -26,22 +27,29 @@ export async function POST(request:Request){
       admissionFormSubmittedById:lead.admissionFormSubmittedById??auth.actor.id,stage:"COUNSELLING_BOOKED"}});
     await writeAuditLog({actorId:auth.actor.id,leadId,entityType:"Lead",entityId:leadId,action:"ADMISSION_FORM_SUBMITTED",
       summary:`Application ${applicationNo} · ${course} · ₹${fields.committedFeeInr} committed`},tx);
-    return {applicationNo, email: lead.email};
+    return {applicationNo, email: lead.allowEmail && !lead.isDnc && !lead.admissionFormSubmittedAt ? lead.email?.trim() : null};
   });
   if("error" in saved) return saved.error;
 
-  // Non-blocking enrollment email via Resend primary / Brevo fallback
-  let emailSent = false;
-  if (saved.email && saved.email.includes("@")) {
-    const mailRes = await sendAdmissionApplicationEmail({
-      to: saved.email,
-      studentName: fields.studentName,
-      applicationNo: saved.applicationNo,
-      course,
-      coachingType: fields.coachingType,
-      committedFeeInr: fields.committedFeeInr,
-    }).catch(() => ({ success: false }));
-    emailSent = Boolean(mailRes?.success);
+  const recipient = saved.email;
+  const emailQueued = Boolean(recipient?.includes("@"));
+  if (recipient && emailQueued) {
+    after(async () => {
+      try {
+        const result = await sendAdmissionApplicationEmail({
+          to: recipient, studentName: fields.studentName, applicationNo: saved.applicationNo,
+          course, coachingType: fields.coachingType, committedFeeInr: fields.committedFeeInr,
+        });
+        await writeAuditLog({
+          actorId:auth.actor.id,leadId,entityType:"Lead",entityId:leadId,
+          action:result.success ? "EMAIL_SENT" : "EMAIL_FAILED",
+          summary:result.success ? "Application email accepted by provider" : "Application email failed",
+          metadata:{recipient,provider:result.provider ?? "none",status:result.status ?? "invalid"},
+        });
+      } catch {
+        console.warn("Unable to complete application email audit");
+      }
+    });
   }
-  return Response.json({applicationNo: saved.applicationNo, emailSent});
+  return Response.json({applicationNo: saved.applicationNo, emailQueued});
 }

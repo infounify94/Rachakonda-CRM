@@ -65,7 +65,7 @@ export async function GET(request: Request) {
   const canInspectDirectory = canManage || auth.actor.role === "SUPERVISOR";
   const teamScope = auth.actor.role === "SUPERVISOR" ? {teamId: {in: [...auth.actor.teamIds, ...auth.actor.ledTeamIds]}} : undefined;
   const users = await prisma.user.findMany({
-    where: teamScope ? {teamMemberships: {some: teamScope}} : canInspectDirectory ? undefined : { isActive: true },
+    where: teamScope ? {teamMemberships: {some: teamScope}} : canInspectDirectory ? undefined : auth.actor.role === "TELECALLER" ? {id:auth.actor.id} : {isActive:true},
     select: {
       id: true,
       name: true,

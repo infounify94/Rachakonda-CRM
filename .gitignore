@@ -53,3 +53,5 @@ next-env.d.ts
 *.xlsx
 *.backup
 /deploy/oracle/
+
+FIRST_LOGIN_TEMP_ADMIN.txt

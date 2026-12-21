@@ -139,7 +139,7 @@ export default function FollowUpsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="mobile-records follow-ups-records w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Student</th>
@@ -156,7 +156,7 @@ export default function FollowUpsPage() {
                     task.status === "PENDING" && new Date(task.dueAt) < new Date();
                   return (
                     <tr key={task.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
+                      <td data-label="Student" className="px-4 py-3">
                         <Link
                           href={`/leads/${task.lead.id}`}
                           className="font-semibold text-slate-900 hover:text-blue-700"
@@ -167,13 +167,13 @@ export default function FollowUpsPage() {
                           {task.lead.primaryPhoneDisplay} • {task.lead.course?.code ?? "—"}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Due · IST" className="px-4 py-3">
                         <div className={`font-medium ${isOverdue ? "text-red-700" : "text-slate-800"}`}>
-                          {new Date(task.dueAt).toLocaleString()}
+                          {new Date(task.dueAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}
                         </div>
                         {isOverdue && <Badge tone="danger">Overdue</Badge>}
                       </td>
-                      <td className="px-4 py-3 text-slate-700">
+                      <td data-label="Reason" className="px-4 py-3 text-slate-700">
                         {task.reason}
                         {task.rescheduleCount > 0 && (
                           <div className="text-[11px] text-slate-400">
@@ -181,13 +181,13 @@ export default function FollowUpsPage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-700">{task.assignedTo.name}</td>
-                      <td className="px-4 py-3">
+                      <td data-label="Assigned to" className="px-4 py-3 text-slate-700">{task.assignedTo.name}</td>
+                      <td data-label="Status" className="px-4 py-3">
                         <Badge tone={task.status === "COMPLETED" ? "success" : "warning"}>
                           {formatEnumLabel(task.status)}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Actions" className="px-4 py-3">
                         {task.status === "PENDING" && (
                           <div className="flex gap-1.5">
                             <button

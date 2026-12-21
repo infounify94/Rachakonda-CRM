@@ -24,18 +24,21 @@ export async function sendEmailViaAvailableProvider({
   to,
   subject,
   html,
+  text,
   replyTo = "admissions@rachakondasolutions.com",
 }: {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   replyTo?: string;
-}): Promise<{ success: boolean; provider?: "resend" | "brevo"; messageId?: string; reason?: string }> {
+}): Promise<{ success: boolean; provider?: "resend" | "brevo"; status?: number | string; messageId?: string; reason?: string }> {
   const recipient = String(to || "").trim();
-  if (!recipient || !recipient.includes("@")) {
+  if (!recipient || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)) {
     return { success: false, reason: "Invalid email address" };
   }
 
+  let failure: {provider?: "resend"|"brevo";status:number|string} = {status:"unconfigured"};
   // 1. Primary: Resend
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey) {
@@ -50,18 +53,18 @@ export async function sendEmailViaAvailableProvider({
           from: FROM_EMAIL,
           to: [recipient],
           subject,
-          html,
+          html, text,
           reply_to: replyTo,
         }),
         signal: AbortSignal.timeout(6000),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.id) {
-        return { success: true, provider: "resend", messageId: data.id };
+        return { success: true, provider: "resend", status: res.status, messageId: data.id };
       }
-      console.warn("[Resend] CRM delivery issue:", res.status, data?.message ?? "unknown");
-    } catch (err) {
-      console.warn("[Resend] CRM exception:", err instanceof Error ? err.message : err);
+      failure = {provider:"resend",status:res.status};
+    } catch {
+      failure = {provider:"resend",status:"network_or_timeout"};
     }
   }
 
@@ -84,21 +87,21 @@ export async function sendEmailViaAvailableProvider({
           replyTo: { email: replyTo, name: senderName },
           to: [{ email: recipient }],
           subject,
-          htmlContent: html,
+          htmlContent: html, textContent: text,
         }),
         signal: AbortSignal.timeout(6000),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.messageId) {
-        return { success: true, provider: "brevo", messageId: data.messageId };
+        return { success: true, provider: "brevo", status: res.status, messageId: data.messageId };
       }
-      console.warn("[Brevo] CRM delivery issue:", res.status, data?.message ?? "unknown");
-    } catch (err) {
-      console.warn("[Brevo] CRM exception:", err instanceof Error ? err.message : err);
+      failure = {provider:"brevo",status:res.status};
+    } catch {
+      failure = {provider:"brevo",status:"network_or_timeout"};
     }
   }
 
-  return { success: false, reason: "No configured email provider succeeded" };
+  return { success: false, ...failure, reason: "No configured email provider succeeded" };
 }
 
 export function buildAdmissionEmailHtml(params: {
@@ -113,7 +116,7 @@ export function buildAdmissionEmailHtml(params: {
     ? `<div style="margin:20px 0;padding:16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;">
          <div style="font-weight:700;color:#1e3a8a;font-size:14px;margin-bottom:6px;">Registration Fee Payment (&#8377;2,500)</div>
          <div style="font-size:13px;color:#1e293b;">UPI ID: <strong>${escapeHtml(PAYMENT_UPI_ID)}</strong> (${escapeHtml(PAYMENT_PAYEE_NAME)})</div>
-         ${PAYMENT_QR_URL ? `<div style="margin-top:12px;"><img src="${escapeHtml(PAYMENT_QR_URL)}" alt="Payment QR Code" width="180" style="border-radius:8px;border:1px solid #cbd5e1;" /></div>` : ""}
+         ${PAYMENT_QR_URL.startsWith("https://") ? `<div style="margin-top:12px;"><img src="${escapeHtml(PAYMENT_QR_URL)}" alt="Payment QR Code" width="180" style="max-width:100%;border-radius:8px;border:1px solid #cbd5e1;" /></div>` : ""}
          <div style="font-size:12px;color:#475569;margin-top:8px;">After paying &#8377;2,500, please reply with your payment screenshot / UTR number.</div>
        </div>`
     : `<div style="margin:20px 0;padding:16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:#334155;">
@@ -122,13 +125,14 @@ export function buildAdmissionEmailHtml(params: {
 
   return `<!DOCTYPE html>
 <html lang="en">
-<body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,sans-serif;color:#1e293b;">
+<head><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
+<body style="margin:0;overflow-wrap:anywhere;padding:10px;background:#f1f5f9;font-family:Arial,sans-serif;color:#1e293b;">
   <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #cbd5e1;">
     <div style="background:#0f172a;padding:24px 28px;color:#fff;border-bottom:4px solid #f59e0b;">
       <div style="font-size:20px;font-weight:800;">Rachakonda <span style="color:#f59e0b;">Solutions</span></div>
       <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#94a3b8;margin-top:4px;">Admissions &amp; Coaching Desk</div>
     </div>
-    <div style="padding:28px;">
+    <div style="padding:16px;">
       <h2 style="margin:0 0 10px 0;font-size:20px;color:#0f172a;">Application Received — ${escapeHtml(params.applicationNo)}</h2>
       <p style="font-size:14px;line-height:1.6;color:#475569;">Dear <strong>${escapeHtml(params.studentName)}</strong>, thank you for confirming your interest with Rachakonda Solutions! Your coaching application details are below:</p>
       <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:13px;">
@@ -156,8 +160,16 @@ export async function sendAdmissionApplicationEmail(params: {
   if (!params.to) return { success: false, reason: "No student email" };
   return sendEmailViaAvailableProvider({
     to: params.to,
-    subject: `Application Confirmed: ${params.applicationNo} (${params.course}) - Rachakonda Solutions`,
+    subject: `Application Received: ${params.applicationNo} (${params.course}) - Rachakonda Solutions`,
     html: buildAdmissionEmailHtml(params),
+    text: [
+      "Rachakonda Solutions Admissions",
+      "Dear " + params.studentName + ", we received application " + params.applicationNo + ".",
+      params.course + " - " + params.coachingType,
+      params.coachingType === "PAID" ? "Tuition commitment INR " + params.committedFeeInr : "",
+      PAYMENT_UPI_ID ? "Registration INR 2,500 via UPI " + PAYMENT_UPI_ID + " (" + PAYMENT_PAYEE_NAME + "). Reply with your receipt or UTR." : "Our admissions desk will share payment details.",
+      "Helpdesk " + HELPDESK_PHONE,
+    ].filter(Boolean).join("\n"),
   });
 }
 

@@ -80,6 +80,7 @@ export async function GET(
       assignedAgent: { select: { id: true, name: true, email: true, role: true } },
       assignedTeam: { select: { id: true, name: true } },
       callRecords: {
+        where: auth.actor.role === "TELECALLER" ? { agentId:auth.actor.id } : undefined,
         orderBy: { startedAt: "desc" },
         include: { agent: { select: { id: true, name: true } } },
       },
@@ -113,6 +114,8 @@ export async function GET(
         },
       },
       auditLogs: {
+        omit: {metadata: !isAdminRole(auth.actor.role), ipAddress: !isAdminRole(auth.actor.role)},
+        where: auth.actor.role === "TELECALLER" ? { actorId:auth.actor.id } : undefined,
         orderBy: { createdAt: "desc" },
         take: 40,
         include: { actor: { select: { id: true, name: true } } },

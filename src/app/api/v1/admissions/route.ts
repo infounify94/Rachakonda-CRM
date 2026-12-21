@@ -41,7 +41,7 @@ export async function GET(request: Request) {
           followUpTasks:{select:{assignedTo:{select:{id:true,name:true}},status:true}},
           id:true, studentName:true, leadCode:true, assignedAgent:{select:{name:true}},
           assignedTeam:{select:{name:true}}, course:{select:{code:true}},
-          callRecords:{where:loggedCall, orderBy:{startedAt:"desc"},select:{
+          callRecords:{where:auth.actor.role==="TELECALLER"?{...loggedCall,agentId:auth.actor.id}:loggedCall, orderBy:{startedAt:"desc"},select:{
             startedAt:true, connectivityDisposition:true, agent:{select:{id:true,name:true}},
           }},
           counsellingBookings:{select:{status:true,bookedBy:{select:{id:true,name:true}},attendedAt:true}},

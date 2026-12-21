@@ -1,12 +1,12 @@
 import { untouched } from "@/server/modules/calls/queue";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 import { requireApiAuth } from "@/server/auth/rbac";
 import { writeAuditLog } from "@/server/modules/audit";
 import { allocate } from "@/server/modules/assignments/assignment-engine";
-import { getDistrictMatchTerms } from "@/lib/district-normalize";
+import { pickBatch, allocationConflict } from "@/server/modules/assignments/batch";
 
 export const dynamic = "force-dynamic";
 
@@ -15,62 +15,6 @@ const createLeadRequestSchema = z.object({
   district: z.string().max(100).optional().nullable(),
   reason: z.string().max(255).optional(),
 });
-
-async function pickEligibleLeadIds(
-  tx: Prisma.TransactionClient,
-  opts: {
-    limit: number;
-    teamIds: string[] | null;
-    preferredLanguages: string[] | null;
-    district?: string | null;
-    excludeIds: string[];
-  },
-): Promise<string[]> {
-  if (opts.limit <= 0) return [];
-  const teamClause =
-    opts.teamIds === null
-      ? Prisma.sql`assigned_team_id IS NULL`
-      : Prisma.sql`assigned_team_id = ANY(${opts.teamIds}::uuid[])`;
-  const langClause =
-    opts.preferredLanguages && opts.preferredLanguages.length > 0
-      ? Prisma.sql`AND preferred_language = ANY(${opts.preferredLanguages}::text[])`
-      : Prisma.empty;
-  let districtClause = Prisma.empty;
-  if (opts.district && opts.district.trim()) {
-    const trimmed = opts.district.trim();
-    if (trimmed === "(UNSPECIFIED)") {
-      districtClause = Prisma.sql`AND (district IS NULL OR TRIM(district) = '')`;
-    } else {
-      const terms = getDistrictMatchTerms(trimmed).map((t) => t.toUpperCase());
-      if (terms.length > 0) {
-        districtClause = Prisma.sql`AND UPPER(TRIM(COALESCE(district, ''))) = ANY(${terms}::text[])`;
-      }
-    }
-  }
-  const excludeClause =
-    opts.excludeIds.length > 0
-      ? Prisma.sql`AND id <> ALL(${opts.excludeIds}::uuid[])`
-      : Prisma.empty;
-
-  const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id
-    FROM leads
-    WHERE assigned_agent_id IS NULL
-      AND ${teamClause}
-      AND is_dnc = false
-      AND allow_call = true
-      AND stage = 'NEW'
-      AND total_call_attempts = 0
-      AND latest_connectivity IS NULL
-      AND (custom_fields IS NULL OR NOT (custom_fields ? 'deletionFlag'))
-      ${districtClause}
-      ${langClause}
-      ${excludeClause}
-    ORDER BY lead_score DESC, created_at ASC, id ASC
-    LIMIT ${opts.limit}
-  `;
-  return rows.map((r) => r.id);
-}
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
@@ -158,59 +102,7 @@ export async function POST(request: Request) {
 
       const agentTeamIds = caller?.teamMemberships.map((m) => m.teamId) ?? [];
       const preferredLanguages = caller?.preferredLanguages ?? [];
-      const pickedIds: string[] = [];
-
-      // 1. Prefer caller's own team reserve (matching district + languages first, then any language in district)
-      if (agentTeamIds.length > 0 && pickedIds.length < requestedCount) {
-        if (preferredLanguages.length > 0) {
-          pickedIds.push(
-            ...(await pickEligibleLeadIds(tx, {
-              limit: requestedCount - pickedIds.length,
-              teamIds: agentTeamIds,
-              preferredLanguages,
-              district: requestedDistrict,
-              excludeIds: pickedIds,
-            })),
-          );
-        }
-        if (pickedIds.length < requestedCount) {
-          pickedIds.push(
-            ...(await pickEligibleLeadIds(tx, {
-              limit: requestedCount - pickedIds.length,
-              teamIds: agentTeamIds,
-              preferredLanguages: null,
-              district: requestedDistrict,
-              excludeIds: pickedIds,
-            })),
-          );
-        }
-      }
-
-      // 2. Top up from shared unassigned pool (same chosen district if specified)
-      if (pickedIds.length < requestedCount) {
-        if (preferredLanguages.length > 0) {
-          pickedIds.push(
-            ...(await pickEligibleLeadIds(tx, {
-              limit: requestedCount - pickedIds.length,
-              teamIds: null,
-              preferredLanguages,
-              district: requestedDistrict,
-              excludeIds: pickedIds,
-            })),
-          );
-        }
-        if (pickedIds.length < requestedCount) {
-          pickedIds.push(
-            ...(await pickEligibleLeadIds(tx, {
-              limit: requestedCount - pickedIds.length,
-              teamIds: null,
-              preferredLanguages: null,
-              district: requestedDistrict,
-              excludeIds: pickedIds,
-            })),
-          );
-        }
-      }
+      const pickedIds = await pickBatch(tx,requestedCount,agentTeamIds,preferredLanguages,requestedDistrict);
 
       // If caller specifically requested a district that currently has 0 unassigned leads, fail softly with 409
       if (requestedDistrict && pickedIds.length === 0) {
@@ -295,6 +187,7 @@ export async function POST(request: Request) {
       {
         actorId: agentId,
         action: "LEAD_BATCH_REQUESTED",
+        metadata: {district: requestedDistrict},
         entityType: "LeadRequest",
         entityId: reqRecord.id,
         summary: `Agent requested ${requestedCount} more leads (untouched: ${untouchedCount}, queued for review)`,
@@ -310,5 +203,10 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-  }, { isolationLevel: "Serializable", timeout: 30000 });
+  }, { isolationLevel: "Serializable", timeout: 30000 }).catch((error:unknown) => {
+    if (allocationConflict(error)) {
+      return NextResponse.json({message:"The queue changed. Refresh and try again."}, {status:409});
+    }
+    throw error;
+  });
 }

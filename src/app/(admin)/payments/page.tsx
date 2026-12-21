@@ -326,7 +326,7 @@ export default function PaymentsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="mobile-records payments-records w-full text-left text-xs">
               <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
                 <tr>
                   <th className="px-4 py-3">Student</th>
@@ -342,7 +342,7 @@ export default function PaymentsPage() {
                   const meta = PAYMENT_STATUS_META[p.status];
                   return (
                     <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3">
+                      <td data-label="Student" className="px-4 py-3">
                         <Link
                           href={`/leads/${p.lead.id}`}
                           className="font-semibold text-slate-900 hover:text-blue-600 dark:text-slate-100"
@@ -353,7 +353,7 @@ export default function PaymentsPage() {
                           {p.lead.course?.code ?? "Gen"}
                         </div>
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Amount & UTR" className="px-3 py-3">
                         <div className="font-bold tabular-nums text-slate-900 dark:text-slate-100">
                           ₹{p.amountInr.toLocaleString("en-IN")} ({p.paymentMethod})
                         </div>
@@ -361,13 +361,13 @@ export default function PaymentsPage() {
                           UTR: {p.utrReference ?? "—"}
                         </div>
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Uploaded by" className="px-3 py-3">
                         <div>{p.uploadedBy.name}</div>
                         <div className="text-[10px] text-slate-500">
                           {new Date(p.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Review" className="px-3 py-3">
                         <Badge tone={meta.tone}>{meta.label}</Badge>
                         {p.tlReviewedBy && (
                           <div className="mt-1 text-[10px] text-slate-500">TL: {p.tlReviewedBy.name}</div>
@@ -376,7 +376,7 @@ export default function PaymentsPage() {
                           <div className="text-[10px] text-emerald-600">Admin: {p.adminReviewedBy.name}</div>
                         )}
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Receipt" className="px-3 py-3">
                         {p.hasReceiptFile ? (
                           <a
                             href={`/api/v1/payments/${p.id}/receipt`}
@@ -390,7 +390,7 @@ export default function PaymentsPage() {
                           <span className="text-slate-400">No file</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td data-label="Actions" className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex gap-1.5">
                           {isTl && p.status === "PENDING_TL" && (
                             <button

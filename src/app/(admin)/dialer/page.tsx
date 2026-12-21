@@ -4,7 +4,7 @@ import {AdmissionLink} from "@/components/AdmissionLink";
 import { useManualTiming } from "@/components/ui/ManualTiming";
 import { MobileCall } from "@/components/ui/MobileCall";
 import React, { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type {
   ConnectivityDisposition,
@@ -109,6 +109,11 @@ const TE_OBJECTIONS: Record<string, string> = {
 };
 
 export default function PowerDialerPage() {
+  return <React.Suspense fallback={<p>Loading call list…</p>}><CallList /></React.Suspense>;
+}
+
+function CallList() {
+  const student = useSearchParams().get("student");
   const { showToast } = useUi();
   const [filterMode, setFilterMode] = useState<QueueFilter>("all_active");
   const [queue, setQueue] = useState<QueueLead[]>([]);
@@ -144,20 +149,37 @@ export default function PowerDialerPage() {
   const [followUpDueAt, setFollowUpDueAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const queueVersion=React.useRef(0);
+  const [focused,setFocused]=useState(false);
   const loadQueue = useCallback(async () => {
+    const version=++queueVersion.current;
     setLoading(true);
     setError(null);
     try {
+      setFocused(Boolean(student));
+      if (student) {
+        const result=await apiFetch<{lead:QueueLead & {allowCall:boolean}}>("/api/v1/leads/"+encodeURIComponent(student));
+        if(version!==queueVersion.current)return;
+        if (!result.lead.allowCall || result.lead.isDnc || ["ADMITTED","CLOSED_NOT_CONVERTED"].includes(result.lead.stage))
+          throw new ApiError(409,"UNAVAILABLE","This student is no longer available for calling.");
+        setQueue([result.lead]);
+        setIndex(0);
+        resetCallState();
+        return;
+      }
       const res = await apiFetch<{ items: QueueLead[] }>(`/api/v1/leads?queue=${filterMode}&pageSize=50`);
+      if(version!==queueVersion.current)return;
       setQueue(res.items);
       resetCallState();
       setIndex(0);
     } catch (err) {
+      if(version!==queueVersion.current)return;
+      setQueue([]);
       setError(err instanceof ApiError ? err.message : "Failed to load calling queue");
     } finally {
-      setLoading(false);
+      if(version===queueVersion.current)setLoading(false);
     }
-  }, [filterMode]);
+  }, [filterMode, student]);
 
   useEffect(() => {
     loadQueue();
@@ -249,6 +271,13 @@ export default function PowerDialerPage() {
       const savedName = currentLead.studentName;
       resetCallState();
 
+      if (focused) {
+        setQueue([]);
+        showToast({title:"Saved call for "+savedName,tone:"success"});
+        const filters = new URLSearchParams(window.location.search).get("filters");
+        router.replace(filters ? "/leads?" + new URLSearchParams(filters).toString() : "/leads");
+        return;
+      }
       if (index + 1 < queue.length) {
         setQueue(queue.filter(l => l.id !== currentLead.id));
         window.scrollTo(0, 0);
@@ -304,7 +333,7 @@ export default function PowerDialerPage() {
               తెలుగు
             </button>
           </div>
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+          <div className={focused?"hidden":"inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900"}>
             <button
               type="button"
               disabled={submitting || loading} onClick={() => setFilterMode("untouched")}
@@ -781,7 +810,7 @@ export default function PowerDialerPage() {
                     disabled={submitting || !canSave}
                     className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
                   >
-                    {submitting ? "Saving…" : "Save Outcome & Next"}
+                    {submitting ? "Saving…" : focused ? "Save call" : "Save Outcome & Next"}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
@@ -806,14 +835,14 @@ export default function PowerDialerPage() {
           </div>
 
           {/* Mobile Sticky Thumb-Zone Bar (sits cleanly above bottom tab bar) */}
-          <div className="fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+          <div className="dial-actions fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
             <MobileCall number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
             <button
               type="submit" form="manual-outcome"
               disabled={submitting || !canSave}
               className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] text-xs font-bold text-white disabled:opacity-50"
             >
-              {submitting ? "Saving…" : "Save & Next"}
+              {submitting ? "Saving…" : focused ? "Save call" : "Save & Next"}
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>

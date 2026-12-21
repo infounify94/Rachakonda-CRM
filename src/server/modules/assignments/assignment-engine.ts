@@ -150,6 +150,10 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
         skipped.push({leadId: lead.id, reason: "Stage or ownership changed. Refresh the list."});
         continue;
       }
+      if (lead.customFields && typeof lead.customFields === "object" && "deletionFlag" in lead.customFields) {
+        skipped.push({leadId:lead.id, reason:"Marked for deletion"});
+        continue;
+      }
       if (lead.isDnc || !lead.allowCall) {
         skipped.push({ leadId: lead.id, reason: "Lead is marked Do Not Contact / call suppressed" });
         continue;

@@ -586,7 +586,7 @@ export default function AssignmentsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="mobile-records assignments-records w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/90 font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Pick</th>
@@ -600,14 +600,14 @@ export default function AssignmentsPage() {
               <tbody className="divide-y divide-slate-100">
                 {leads.map((lead) => (
                   <tr key={lead.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5">
+                    <td data-label="Select" className="px-4 py-2.5">
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(lead.id)}
                         disabled={submitting} aria-label={lead.studentName} onChange={() => {setPreview(null);toggleSelect(lead.id)}}
                       />
                     </td>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                    <td data-label="Student" className="px-4 py-2.5 font-medium text-slate-900">
                       {lead.studentName}
                       {Boolean(lead.customFields && (lead.customFields as Record<string, unknown>).deletionFlag) && (
                         <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
@@ -615,16 +615,16 @@ export default function AssignmentsPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-600">
+                    <td data-label="District" className="px-4 py-2.5 text-slate-600">
                       {lead.district || "—"}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-600">
+                    <td data-label="Course" className="px-4 py-2.5 text-slate-600">
                       {lead.course?.code ?? "—"} · {lead.preferredLanguage}
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td data-label="Stage" className="px-4 py-2.5">
                       <Badge tone="neutral">{formatEnumLabel(lead.stage)}</Badge>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">
+                    <td data-label="Owner" className="px-4 py-2.5 text-slate-700">
                       {lead.assignedAgent?.name ?? <Badge tone="warning">Unassigned</Badge>}
                     </td>
                   </tr>
@@ -640,7 +640,7 @@ export default function AssignmentsPage() {
         <div
           role="region"
           aria-label="Selected students actions"
-          className="sticky bottom-20 z-40 rounded-2xl border border-slate-700/80 bg-slate-950/95 px-4 py-3 text-white shadow-2xl backdrop-blur-md lg:bottom-4"
+          className="assignment-actions sticky bottom-20 z-20 rounded-2xl border border-slate-700/80 bg-slate-950/95 px-4 py-3 text-white shadow-2xl backdrop-blur-md lg:bottom-4"
         >
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">

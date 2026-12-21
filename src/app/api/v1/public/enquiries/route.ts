@@ -41,6 +41,9 @@ function authorizePublicClient(request: Request): "api_key" | "same_origin" | nu
     return "api_key";
   }
 
+  // Staff deployments accept intake only from the authenticated website integration.
+  if (process.env.CRM_AUTH_MODE === "staff" || providedKey !== null) return null;
+
   // First-party /enquiry form hosted on the same CRM origin
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
@@ -62,13 +65,6 @@ export async function POST(request: Request) {
     request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ??
     "unknown";
 
-  if (isRateLimited(clientIp)) {
-    return NextResponse.json(
-      { error: "RATE_LIMITED", message: "Too many enquiries submitted. Please wait a minute and try again." },
-      { status: 429 },
-    );
-  }
-
   const authMode = authorizePublicClient(request);
   if (!authMode) {
     return NextResponse.json(
@@ -77,6 +73,12 @@ export async function POST(request: Request) {
     );
   }
 
+  if (isRateLimited(clientIp)) {
+    return NextResponse.json(
+      { error: "RATE_LIMITED", message: "Too many enquiries submitted. Please wait a minute and try again." },
+      { status: 429 },
+    );
+  }
   const body = await request.json().catch(() => null);
   const parsed = publicEnquirySchema.safeParse(body);
   if (!parsed.success) {

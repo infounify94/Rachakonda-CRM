@@ -182,7 +182,7 @@ function VisitsContent() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="mobile-records visits-records w-full text-left text-xs">
               <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
                 <tr>
                   <th className="px-4 py-3">Student</th>
@@ -196,7 +196,7 @@ function VisitsContent() {
               <tbody className="divide-y divide-[var(--border-default)]">
                 {data.items.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-3">
+                    <td data-label="Student" className="px-4 py-3">
                       <Link
                         href={`/leads/${v.leadId}`}
                         className="font-semibold text-slate-900 hover:text-blue-600 dark:text-slate-100"
@@ -207,7 +207,7 @@ function VisitsContent() {
                         <span className="mono-code">{v.primaryPhoneDisplay}</span> · {v.courseCode ?? "Gen"}
                       </div>
                     </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
+                    <td data-label="Visit · IST" className="px-3 py-3 whitespace-nowrap">
                       <div className="font-medium text-slate-900 dark:text-slate-100">
                         {new Date(v.scheduledAt).toLocaleString("en-IN", {
                           day: "2-digit",
@@ -218,15 +218,15 @@ function VisitsContent() {
                       </div>
                       {v.isToday && <Badge tone="warning">Today</Badge>}
                     </td>
-                    <td className="px-3 py-3">
+                    <td data-label="Campus" className="px-3 py-3">
                       <div>{v.centreName}</div>
                       <div className="text-[10px] text-slate-500">{formatEnumLabel(v.mode)}</div>
                     </td>
-                    <td className="px-3 py-3">
+                    <td data-label="Booked by" className="px-3 py-3">
                       <div>{v.bookedByName}</div>
                       <div className="text-[10px] text-slate-500">{v.teamName}</div>
                     </td>
-                    <td className="px-3 py-3">
+                    <td data-label="Status" className="px-3 py-3">
                       <Badge
                         tone={
                           v.status === "ATTENDED"
@@ -239,7 +239,7 @@ function VisitsContent() {
                         {formatEnumLabel(v.status)}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td data-label="Attendance" className="px-4 py-3 text-right whitespace-nowrap">
                       {v.status === "BOOKED" ? (
                         <div className="inline-flex gap-1.5">
                           <button

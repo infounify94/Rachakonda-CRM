@@ -37,6 +37,8 @@ interface LeadItem {
   studentName: string;
   guardianName: string | null;
   contactPersonType: string;
+  district?: string | null;
+  allowCall?: boolean;
   primaryPhoneDisplay: string;
   guardianPhoneDisplay: string;
   phonesMasked: boolean;
@@ -53,6 +55,7 @@ interface LeadItem {
   totalCallAttempts: number;
   lastContactedAt: string | null;
   nextFollowUpAt: string | null;
+  admissionFormSubmittedAt?: string | null;
   createdAt: string;
   course: { id: string; code: string; name: string } | null;
   source: { id: string; code: string; name: string } | null;
@@ -145,6 +148,7 @@ function LeadsContent() {
 
   const [searchDraft, setSearchDraft] = useState(query);
   const [campaignDraft, setCampaignDraft] = useState(campaignFilter);
+  const [details,setDetails] = useState(false);
   const [showFiltersPanel, setShowFiltersPanel] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -265,7 +269,9 @@ function LeadsContent() {
     };
   }, []);
 
+  const loadVersion=React.useRef(0);
   const loadLeads = useCallback(async () => {
+    const version=++loadVersion.current;
     setLoading(true);
     setError(null);
     try {
@@ -290,14 +296,17 @@ function LeadsContent() {
         totalPages: number;
       }>(`/api/v1/leads?${params.toString()}`);
 
+      if(version!==loadVersion.current)return;
       setItems(leadsRes.items);
       setTotal(leadsRes.total);
       setTotalPages(leadsRes.totalPages);
       setSelectedIds([]);
     } catch (err) {
+      if(version!==loadVersion.current)return;
+      setItems([]);
       setError(err instanceof ApiError ? err.message : "Failed to load leads");
     } finally {
-      setLoading(false);
+      if(version===loadVersion.current)setLoading(false);
     }
   }, [
     query,
@@ -537,8 +546,8 @@ function LeadsContent() {
     actorRole === "TELECALLER"
       ? [
           { label: "All My Leads", qs: "", active: activeFilterCount === 0 && !pipeline && viewMode === "table" },
-          { label: "Untouched", qs: "pipeline=remaining", active: pipeline === "remaining" },
-          { label: "Contacted", qs: "pipeline=contacted", active: pipeline === "contacted" },
+          { label: "Pending to call", qs: "pipeline=remaining", active: pipeline === "remaining" },
+          { label: "Calls logged", qs: "pipeline=contacted", active: pipeline === "contacted" },
           { label: "Interested", qs: "pipeline=interested", active: pipeline === "interested" },
           { label: "Parent Call", qs: "pipeline=parent_discussion", active: pipeline === "parent_discussion" },
           { label: "Ready for Form", qs: "pipeline=ready", active: pipeline === "ready" },
@@ -551,8 +560,8 @@ function LeadsContent() {
       : [
           { label: "All Active", qs: "", active: activeFilterCount === 0 && !pipeline && viewMode === "table" },
           { label: "Unassigned", qs: "unassigned=true", active: unassignedOnly },
-          { label: "Untouched", qs: "pipeline=remaining", active: pipeline === "remaining" },
-          { label: "Contacted", qs: "pipeline=contacted", active: pipeline === "contacted" },
+          { label: "Pending to call", qs: "pipeline=remaining", active: pipeline === "remaining" },
+          { label: "Calls logged", qs: "pipeline=contacted", active: pipeline === "contacted" },
           { label: "Interested", qs: "pipeline=interested", active: pipeline === "interested" || stageFilter === "QUALIFIED_INTERESTED" },
           { label: "Parent Call", qs: "pipeline=parent_discussion", active: pipeline === "parent_discussion" },
           { label: "Ready for Form", qs: "pipeline=ready", active: pipeline === "ready" },
@@ -564,8 +573,8 @@ function LeadsContent() {
         ];
 
   return (
-    <div className="space-y-5">
-      {pipeline && <div className="flex items-center justify-between rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+    <div className="space-y-3">
+      {pipeline && actorRole !== "TELECALLER" && <div className="flex items-center justify-between rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
         <span>
           {pipeline === "ready"
             ? "Interested students ready for the admission form — click a student to open their profile or form."
@@ -582,13 +591,16 @@ function LeadsContent() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">CRM Lead Management</h1>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">{actorRole === "TELECALLER" ? "My students" : "Student leads"}</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {total.toLocaleString("en-IN")} total {total === 1 ? "lead" : "leads"} matching current filters
+            {loading ? "Loading students…" : total.toLocaleString("en-IN")+" matching students"}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="empty:hidden flex flex-wrap items-center gap-2">
+          {viewMode === "table" && <button type="button" aria-pressed={details}
+            className="hidden rounded-lg border border-[var(--border-default)] px-3 py-2 text-xs font-medium md:inline-flex"
+            onClick={()=>setDetails(v=>!v)}>{details?"Fewer columns":"More columns"}</button>}
           <div className="hidden rounded-lg border border-slate-200 bg-white p-0.5 sm:inline-flex dark:border-slate-700 dark:bg-slate-900">
             <button
               type="button"
@@ -638,8 +650,15 @@ function LeadsContent() {
         </div>
       </div>
 
-      {/* Status Section Tabs — Single-row swipe on mobile, wrapped on desktop */}
-      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+      <label className="flex items-center justify-between gap-2 text-sm font-semibold sm:hidden">
+        Status
+        <select aria-label="Student status" className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--border-default)] pl-3 text-sm"
+          value={presetViews.find(v=>v.active)?.qs ?? ""} onChange={e=>applyPreset(e.target.value)}>
+          {presetViews.map(p=><option key={p.label} value={p.qs}>{p.label}</option>)}
+          {customViews.map(v=><option key={v.queryString} value={v.queryString}>{v.name}</option>)}
+        </select>
+      </label>
+      <div className="hidden sm:flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <span className="hidden text-[11px] font-semibold tracking-wide text-slate-500 uppercase sm:inline dark:text-slate-400">
           Sections:
         </span>
@@ -690,20 +709,20 @@ function LeadsContent() {
       </div>
 
       {/* Filter Builder Bar */}
-      <div className="crm-card space-y-3 p-3.5">
+      <div className={`lead-filters crm-card space-y-3 p-3 ${showFiltersPanel ? "expanded" : ""}`}>
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[230px] flex-1">
+          <div className="relative min-w-0 sm:min-w-[230px] flex-1">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
               type="search"
               value={searchDraft}
               onChange={(e) => setSearchDraft(e.target.value)}
-              placeholder="Search student, guardian, +91 phone, city, lead code..."
+              placeholder="Name, phone or city"
               className="h-9 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-sm outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
-          <select
+          <select aria-label="Stage"
             value={stageFilter}
             onChange={(e) => updateParams({ stage: e.target.value || null })}
             className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
@@ -716,7 +735,7 @@ function LeadsContent() {
             ))}
           </select>
 
-          <select
+          <select aria-label="Course"
             value={courseFilter}
             onChange={(e) => updateParams({ courseId: e.target.value || null })}
             className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
@@ -774,7 +793,7 @@ function LeadsContent() {
               ))}
             </select>
 
-            <select
+            {canManageBulk && <select
               value={agentFilter}
               onChange={(e) => updateParams({ assignedAgentId: e.target.value || null, unassigned: null })}
               className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
@@ -785,7 +804,7 @@ function LeadsContent() {
                   {a.name} ({a.role})
                 </option>
               ))}
-            </select>
+            </select>}
 
             <select
               value={interestFilter}
@@ -1018,7 +1037,7 @@ function LeadsContent() {
         ) : (
           <>
           {/* Clean Mobile Student Cards (native feel on phones) */}
-          <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+          <div className="student-list divide-y divide-slate-100 md:hidden dark:divide-slate-800">
             {items.map((lead) => {
               const stageMeta = LEAD_STAGE_META[lead.stage];
               const isOverdueFollowup =
@@ -1026,18 +1045,20 @@ function LeadsContent() {
                 new Date(lead.nextFollowUpAt as string).getTime() < Date.now() &&
                 !lead.isDnc &&
                 lead.stage !== "ADMITTED";
+              const closed = lead.stage === "ADMITTED" || lead.stage === "CLOSED_NOT_CONVERTED";
+              const callable = !closed && !lead.isDnc && lead.allowCall !== false;
               const dialHref =
-                !lead.phonesMasked && lead.primaryPhoneDisplay
+                callable && !lead.phonesMasked && lead.primaryPhoneDisplay
                   ? `tel:${lead.primaryPhoneDisplay.replace(/[^\d+]/g, "")}`
                   : null;
               return (
                 <div key={lead.id} className="flex items-start justify-between gap-3 px-4 py-3.5">
                   <Link
-                    href={pipeline === "ready" ? `/admissions/new?leadId=${lead.id}` : `/leads/${lead.id}`}
+                    href={`/leads/${lead.id}`}
                     className="min-w-0 flex-1 space-y-1"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="break-words text-base font-semibold text-slate-900 dark:text-slate-100">
                         {lead.studentName}
                       </span>
                       {lead.course && (
@@ -1046,12 +1067,16 @@ function LeadsContent() {
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       <span className="font-mono text-slate-700 dark:text-slate-300">{lead.primaryPhoneDisplay}</span>
-                      {lead.city ? ` · ${lead.city}` : ""}
-                      {lead.totalCallAttempts > 0 ? ` · ${lead.totalCallAttempts} call${lead.totalCallAttempts === 1 ? "" : "s"}` : " · Untouched"}
+                      {lead.district || lead.city ? ` ${lead.district || lead.city}` : ""}
+                      {lead.totalCallAttempts > 0 ? ` · ${lead.totalCallAttempts} call${lead.totalCallAttempts === 1 ? "" : "s"}` : callable ? " · Pending to call" : ""}
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       {lead.isDnc ? (
                         <Badge tone="danger">DNC</Badge>
+                      ) : closed ? (
+                        <Badge tone={stageMeta.tone}>{stageMeta.label}</Badge>
+                      ) : lead.admissionFormSubmittedAt ? (
+                        <Badge tone="info">Form submitted</Badge>
                       ) : lead.latestInterest ? (
                         <Badge
                           tone={
@@ -1069,7 +1094,10 @@ function LeadsContent() {
                       ) : (
                         <Badge tone={stageMeta.tone}>{stageMeta.label}</Badge>
                       )}
-                      {isOverdueFollowup && (
+                      {callable && lead.nextFollowUpAt && (
+                        <span className="text-xs font-medium">Callback · {formatShortDate(lead.nextFollowUpAt)}</span>
+                      )}
+                      {callable && isOverdueFollowup && (
                         <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
                           Overdue
                         </span>
@@ -1077,19 +1105,22 @@ function LeadsContent() {
                     </div>
                   </Link>
 
-                  <div className="flex shrink-0 flex-col items-end gap-2">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       {lead.leadScore}
                     </span>
-                    {dialHref && !lead.isDnc && (
+                    {pipeline==="ready" && <Link className="rounded-xl bg-blue-700 px-3 py-3 text-sm font-semibold text-white" href={`/admissions/new?leadId=${lead.id}`}>Open form</Link>}
+                    {pipeline!=="ready" && dialHref && <>
+                      <Link className="inline-flex min-h-11 items-center rounded-xl bg-blue-50 px-3 text-sm font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-200"
+                        href={`/dialer?student=${lead.id}&filters=${encodeURIComponent(searchParams.toString())}`}>Log call</Link>
                       <a
                         href={dialHref}
                         aria-label={`Call ${lead.studentName}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs active:bg-emerald-700"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-white shadow-xs active:bg-emerald-700"
                       >
                         <PhoneCall className="h-4 w-4" />
                       </a>
-                    )}
+                    </>}
                   </div>
                 </div>
               );
@@ -1097,7 +1128,7 @@ function LeadsContent() {
           </div>
 
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-left text-xs">
+            <table className={`lead-grid w-full text-left text-xs ${details?"min-w-[1520px]":"min-w-[760px]"}`}>
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
                   {canManageBulk && (
@@ -1114,19 +1145,22 @@ function LeadsContent() {
                   <th className="px-3 py-3">Student</th>
                   <th className="px-3 py-3">Phone</th>
                   <th className="px-3 py-3">Course</th>
+                  {details && <>
                   <th className="px-3 py-3">Exam</th>
                   <th className="px-3 py-3">Lead Source</th>
                   <th className="px-3 py-3">Campaign</th>
                   <th className="px-3 py-3">Assigned Agent</th>
+                      </>}
                   <th className="px-3 py-3">Last Call</th>
-                  <th className="px-3 py-3">Interest Status</th>
+                  <th className="px-3 py-3">Interest</th>
                   <th className="px-3 py-3">Next Follow-up</th>
-                  <th className="px-3 py-3 text-right">Admission Stage</th>
+                  <th className="px-3 py-3 text-right">Stage</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {items.map((lead) => {
                   const stageMeta = LEAD_STAGE_META[lead.stage];
+                  const canLog=actorRole==="TELECALLER" && !lead.phonesMasked && !lead.isDnc && lead.allowCall!==false && !["ADMITTED","CLOSED_NOT_CONVERTED"].includes(lead.stage);
                   const isOverdueFollowup =
                     Boolean(lead.nextFollowUpAt) &&
                     new Date(lead.nextFollowUpAt as string).getTime() < Date.now() &&
@@ -1149,7 +1183,7 @@ function LeadsContent() {
                           />
                         </td>
                       )}
-                      <td className="px-3 py-3">
+                      <td className="min-w-36 px-3 py-3">
                         <div className="flex items-center gap-1.5">
                           <Link
                             href={pipeline==="ready"?`/admissions/new?leadId=${lead.id}`:`/leads/${lead.id}`}
@@ -1185,6 +1219,7 @@ function LeadsContent() {
                         )}
                       </td>
 
+                      {details && <>
                       <td className="px-3 py-3 whitespace-nowrap">
                         <p className="font-medium text-slate-800 dark:text-slate-200">
                           {lead.examYear ?? "—"}
@@ -1209,6 +1244,7 @@ function LeadsContent() {
                           <Badge tone="warning">Unassigned</Badge>
                         )}
                       </td>
+                      </>}
 
                       <td className="px-3 py-3 whitespace-nowrap">
                         <p className="text-slate-700 dark:text-slate-300">
@@ -1264,14 +1300,14 @@ function LeadsContent() {
                       </td>
 
                       <td className="px-3 py-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex flex-col items-end gap-2">
                           <Badge tone={stageMeta.tone}>{stageMeta.label}</Badge>
                           <Link
-                            href={pipeline==="ready"?`/admissions/new?leadId=${lead.id}`:`/leads/${lead.id}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:text-slate-200"
+                            href={pipeline==="ready" ? `/admissions/new?leadId=${lead.id}` : canLog ? `/dialer?student=${lead.id}&filters=${encodeURIComponent(searchParams.toString())}` : `/leads/${lead.id}`}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:text-slate-200"
                           >
-                            <PhoneCall className="h-3 w-3" />
-                            Open
+                            {canLog && pipeline!=="ready" && <PhoneCall className="h-3 w-3" />}
+                            {pipeline==="ready"?"Open form":canLog?"Log call":"Open"}
                           </Link>
                         </div>
                       </td>

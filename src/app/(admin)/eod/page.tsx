@@ -208,7 +208,7 @@ export default function EodReportsPage() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="mobile-records eod-records w-full text-left text-xs">
                   <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
                     <tr>
                       <th className="px-4 py-3">Date & Person</th>
@@ -223,7 +223,7 @@ export default function EodReportsPage() {
                   <tbody className="divide-y divide-[var(--border-default)]">
                     {data.reports.map((r) => (
                       <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3">
+                        <td data-label="Day & staff" className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-slate-100">
                             {r.user.name}
                           </div>
@@ -232,18 +232,18 @@ export default function EodReportsPage() {
                             {r.team ? ` · ${r.team.name}` : ""}
                           </div>
                         </td>
-                        <td className="px-3 py-3 text-right tabular-nums">
+                        <td data-label="Calls" className="px-3 py-3 text-right tabular-nums">
                           {r.callsMade} ({r.connectedCalls})
                         </td>
-                        <td className="px-3 py-3 text-right tabular-nums">{r.interestedCount}</td>
-                        <td className="px-3 py-3 text-right tabular-nums">{r.visitsBooked}</td>
-                        <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                        <td data-label="Interested" className="px-3 py-3 text-right tabular-nums">{r.interestedCount}</td>
+                        <td data-label="Visits" className="px-3 py-3 text-right tabular-nums">{r.visitsBooked}</td>
+                        <td data-label="Fees" className="px-3 py-3 text-right font-semibold tabular-nums">
                           ₹{r.feesUploadedInr.toLocaleString("en-IN")}
                         </td>
-                        <td className="max-w-xs truncate px-3 py-3 text-slate-600 dark:text-slate-300">
+                        <td data-label="Notes" className="max-w-xs truncate px-3 py-3 text-slate-600 dark:text-slate-300">
                           {r.summaryNotes ?? "—"}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td data-label="Sign-off" className="px-4 py-3 text-right">
                           {r.status === "REVIEWED" ? (
                             <Badge tone="success">Reviewed</Badge>
                           ) : canSignOff && r.user.role !== actorRole ? (

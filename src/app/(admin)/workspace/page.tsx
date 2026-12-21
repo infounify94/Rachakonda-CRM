@@ -103,6 +103,7 @@ interface WorkspaceResponse {
     pendingFollowUps: number;
   };
   leadQuota: {
+    atCapacity: boolean;
     eligibleForMoreLeads: boolean;
     hasPendingRequest: boolean;
     eligibilityReason: string;
@@ -177,7 +178,9 @@ export default function WorkspacePage() {
         apiFetch<{ districts: { district: string; unassigned: number }[] }>("/api/v1/leads/districts").catch(() => ({ districts: [] })),
       ]);
       setData(res);
-      setDistricts(distRes.districts.filter((d) => d.unassigned > 0));
+      const available=distRes.districts.filter(d=>d.unassigned>0);
+      setDistricts(available);
+      setSelectedDistrict(current=>available.some(d=>d.district===current) ? current : "");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load workspace");
     } finally {
@@ -419,9 +422,11 @@ export default function WorkspacePage() {
               </div>
             </div>
           ) : readyToFetch ? (
+            <>
+            {data.leadQuota.atCapacity && <p className="mb-2 text-xs text-amber-200">{data.leadQuota.eligibilityReason}</p>}
             <div className="space-y-2.5">
               <div className="text-xs font-semibold text-emerald-300">
-                Queue clear! Pick your district zone and load the next batch instantly:
+                Pick a district, then request 10 or 20 students.
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <select
@@ -429,14 +434,14 @@ export default function WorkspacePage() {
                   onChange={(e) => handleDistrictChange(e.target.value)}
                   disabled={busyAction}
                   aria-label="Choose district zone"
-                  className="h-11 min-w-0 flex-1 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
+                  className="h-11 min-w-0 sm:flex-1 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
                 >
                   <option value="">
                     Any District ({totalUnassigned.toLocaleString("en-IN")})
                   </option>
                   {districts.map((d) => (
                     <option key={d.district} value={d.district}>
-                      {d.district} ({d.unassigned.toLocaleString("en-IN")})
+                      {d.district === "(UNSPECIFIED)" ? "District unknown" : d.district} ({d.unassigned.toLocaleString("en-IN")})
                     </option>
                   ))}
                 </select>
@@ -458,15 +463,16 @@ export default function WorkspacePage() {
                     className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 sm:flex-initial"
                   >
                     <PlusCircle className="h-4 w-4 shrink-0" />
-                    {busyAction ? "Assigning…" : `Get ${requestCount} Leads`}
+                    {busyAction ? "Requesting…" : data.leadQuota.atCapacity ? "Request review" : `Get ${requestCount} students`}
                   </button>
                 </div>
               </div>
             </div>
+            </>
           ) : (
             <div className="flex items-center justify-between gap-2 text-xs text-amber-200">
               <span>{data.leadQuota.eligibilityReason}</span>
-              <Badge tone="warning">Pending Review</Badge>
+              {data.leadQuota.hasPendingRequest && <Badge tone="warning">Pending Review</Badge>}
             </div>
           )}
         </div>
@@ -477,7 +483,7 @@ export default function WorkspacePage() {
         {(
           [
             { id: "status", label: "By Status", icon: Users },
-            { id: "called", label: `Called Today (${recentCalls.length})`, icon: CheckCircle2 },
+            { id: "called", label: `Calls today (${data.today.callsCompletedToday})`, icon: CheckCircle2 },
             { id: "queue", label: `Queue (${data.queue.length})`, icon: PhoneCall },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
@@ -503,24 +509,24 @@ export default function WorkspacePage() {
           <StatusGroup
             title="Pending to Call"
             items={[
-              { label: "Untouched", value: pc.remaining, sub: "Not dialed yet", href: "/leads?pipeline=remaining", icon: Clock, tone: "border-l-amber-500 text-amber-700 dark:text-amber-300" },
+              { label: "Pending to call", value: pc.remaining, sub: "No outcome yet", href: "/leads?pipeline=remaining", icon: Clock, tone: "border-l-amber-500 text-amber-700 dark:text-amber-300" },
               { label: "Callbacks", value: data.today.pendingFollowUps, sub: "Due next 24h", href: "/follow-ups", icon: CalendarClock, tone: "border-l-blue-500 text-blue-700 dark:text-blue-300" },
-              { label: "Not Conn.", value: pc.notConnected, sub: "Retry later", href: "/leads?pipeline=not_connected", icon: PhoneMissed, tone: "border-l-orange-500 text-orange-700 dark:text-orange-300" },
+              { label: "Not connected", value: pc.notConnected, sub: "Retry later", href: "/leads?pipeline=not_connected", icon: PhoneMissed, tone: "border-l-orange-500 text-orange-700 dark:text-orange-300" },
             ]}
           />
           <StatusGroup
-            title="Contacted & In Progress"
+            title="Call results"
             items={[
-              { label: "All Contacted", value: pc.contacted, sub: "Saved outcome", href: "/leads?pipeline=contacted", icon: CheckCircle2, tone: "border-l-slate-500 text-slate-700 dark:text-slate-300" },
+              { label: "Calls logged", value: pc.contacted, sub: "Saved outcome", href: "/leads?pipeline=contacted", icon: CheckCircle2, tone: "border-l-slate-500 text-slate-700 dark:text-slate-300" },
               { label: "Interested", value: pc.interested, sub: "Warm / hot", href: "/leads?pipeline=interested", icon: Flame, tone: "border-l-emerald-500 text-emerald-700 dark:text-emerald-300" },
               { label: "Parent Call", value: pc.parentDiscussion, sub: "Need guardian", href: "/leads?pipeline=parent_discussion", icon: Users, tone: "border-l-indigo-500 text-indigo-700 dark:text-indigo-300" },
-              { label: "Ready Form", value: pc.ready, sub: "Fill when ready", href: "/leads?pipeline=ready", icon: GraduationCap, tone: "border-l-sky-500 text-sky-700 dark:text-sky-300" },
+              { label: "Ready for form", value: pc.ready, sub: "Fill when ready", href: "/leads?pipeline=ready", icon: GraduationCap, tone: "border-l-sky-500 text-sky-700 dark:text-sky-300" },
             ]}
           />
           <StatusGroup
             title="Closed & Payments"
             items={[
-              { label: "Not Inter.", value: pc.declined, sub: "Declined / other", href: "/leads?pipeline=declined", icon: XCircle, tone: "border-l-rose-500 text-rose-700 dark:text-rose-300" },
+              { label: "Not interested", value: pc.declined, sub: "Declined / other", href: "/leads?pipeline=declined", icon: XCircle, tone: "border-l-rose-500 text-rose-700 dark:text-rose-300" },
               { label: "Visits Today", value: m.visits, sub: "Campus walk-ins", href: "/visits?filter=today", icon: MapPin, tone: "border-l-violet-500 text-violet-700 dark:text-violet-300" },
               { label: "Receipts", value: m.receipts, sub: "Pending check", href: "/payments", icon: ReceiptIndianRupee, tone: "border-l-teal-500 text-teal-700 dark:text-teal-300" },
               { label: "Admitted", value: pc.admitted, sub: "Confirmed", href: "/admissions", icon: GraduationCap, tone: "border-l-emerald-600 text-emerald-700 dark:text-emerald-300" },
@@ -545,7 +551,7 @@ export default function WorkspacePage() {
         <div className="crm-card overflow-hidden">
           <div className="flex items-center justify-between border-b border-[var(--border-default)] px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Students Called Today ({recentCalls.length})
+              Recent calls on assigned students
             </h2>
             <Link href="/calls" className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
               Full Log →
@@ -553,7 +559,7 @@ export default function WorkspacePage() {
           </div>
           {recentCalls.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-              No calls logged today yet. Tap <strong>Start Calling</strong> above to begin.
+              No calls on your current students today.
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-default)]">

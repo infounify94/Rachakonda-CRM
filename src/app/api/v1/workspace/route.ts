@@ -63,7 +63,7 @@ export async function GET(request: Request) {
     prisma.lead.count({
       where: {
         ...leadWhere,
-        totalCallAttempts: { gt: 0 },
+        latestConnectivity: { not: null },
       },
     }),
     prisma.callRecord.findMany({
@@ -80,6 +80,7 @@ export async function GET(request: Request) {
     prisma.followUpTask.count({
       where: {
         assignedToId: auth.actor.id,
+        lead: leadWhere,
         status: "PENDING",
         dueAt: { lte: new Date(Date.now() + 24 * 60 * 60 * 1000) },
       },
@@ -121,6 +122,7 @@ export async function GET(request: Request) {
   );
 
   const hasPendingRequest = recentRequests.some((r) => r.status === "PENDING");
+  const atCapacity = isTelecaller && !!user?.maxActiveLeads && assignedActiveCount >= user.maxActiveLeads;
   const eligibleForMoreLeads =
     !hasPendingRequest && untouchedCount <= MAX_PENDING_UNTOUCHED_FOR_REQUEST;
 
@@ -162,7 +164,7 @@ export async function GET(request: Request) {
     prisma.lead.count({where:{...leadWhere,latestInterest:{in:["NOT_INTERESTED","ALREADY_ENROLLED_ELSEWHERE","NOT_ELIGIBLE","WRONG_AUDIENCE"]}}}),
     prisma.callRecord.findMany({
       where: {
-        ...(isTelecaller ? { agentId: auth.actor.id } : { lead: leadWhere }),
+        ...(isTelecaller ? { agentId: auth.actor.id, lead: leadWhere } : { lead: leadWhere }),
         startedAt: { gte: startOfToday },
         ...loggedCall,
       },
@@ -228,11 +230,13 @@ export async function GET(request: Request) {
       pendingFollowUps,
     },
     leadQuota: {
+      atCapacity,
       eligibleForMoreLeads,
       hasPendingRequest,
       maxPendingThreshold: MAX_PENDING_UNTOUCHED_FOR_REQUEST,
       eligibilityReason: hasPendingRequest
         ? "You already have a pending lead request awaiting Admin/Supervisor review."
+        : atCapacity ? "Your active lead limit is reached. New requests go to your team lead for review."
         : untouchedCount > MAX_PENDING_UNTOUCHED_FOR_REQUEST
           ? `Save a call result for each of the ${untouchedCount} remaining students to unlock your next batch.`
           : "Ready for 10 or 20 new students — assigned instantly when you tap below.",

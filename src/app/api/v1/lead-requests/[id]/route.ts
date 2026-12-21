@@ -1,3 +1,4 @@
+import {pickBatch,allocationConflict} from "@/server/modules/assignments/batch";
 import { untouched } from "@/server/modules/calls/queue";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -75,52 +76,21 @@ export async function PATCH(
     const remaining = await tx.lead.count({where:{...untouched,assignedAgentId:leadReq.agentId}});
     if (remaining) return "unfinished" as const;
     const agentTeams = leadReq.agent.teamMemberships.map(m=>m.teamId).filter(id=>!allowedTeamIds || allowedTeamIds.includes(id));
-    const poolScope = {OR: [{assignedTeamId:{in:agentTeams}}, ...(!allowedTeamIds ? [{assignedTeamId:null}] : [])]};
-    // Find eligible unassigned non-DNC leads (prioritize agent's preferred languages first)
-    const preferredPool =
-      leadReq.agent.preferredLanguages.length > 0
-        ? await tx.lead.findMany({
-            where: {
-              assignedAgentId: null,
-              ...poolScope,
-              isDnc: false,
-              allowCall: true,
-              stage: "NEW", totalCallAttempts: 0, latestConnectivity:null,
-              preferredLanguage: { in: leadReq.agent.preferredLanguages },
-            },
-            orderBy: [{ leadScore: "desc" }, { createdAt: "asc" }, {id:"asc"}],
-            take: Math.min(20,leadReq.requestedCount),
-            select: { id: true },
-          })
-        : [];
-
-    const remainingNeeded = Math.min(20,leadReq.requestedCount) - preferredPool.length;
-    const fallbackPool =
-      remainingNeeded > 0
-        ? await tx.lead.findMany({
-            where: {
-              assignedAgentId: null,
-              ...poolScope,
-              isDnc: false,
-              allowCall: true,
-              stage: "NEW", totalCallAttempts: 0, latestConnectivity:null,
-              ...(preferredPool.length > 0
-                ? { id: { notIn: preferredPool.map((p) => p.id) } }
-                : {}),
-            },
-            orderBy: [{ leadScore: "desc" }, { createdAt: "asc" }, {id:"asc"}],
-            take: remainingNeeded,
-            select: { id: true },
-          })
-        : [];
-
-    const pool = [...preferredPool, ...fallbackPool];
+    const audit = await tx.auditLog.findFirst({
+      where:{entityType:"LeadRequest",entityId:id,action:"LEAD_BATCH_REQUESTED"},
+      select:{metadata:true},
+    });
+    const metadata = audit?.metadata;
+    const district = metadata && typeof metadata === "object" && !Array.isArray(metadata) && "district" in metadata
+      ? metadata.district : leadReq.reason?.match(/^Ready for next batch \((.+)\)$/)?.[1];
+    const pool = await pickBatch(tx,Math.min(20,leadReq.requestedCount),agentTeams,
+      leadReq.agent.preferredLanguages, typeof district === "string" ? district : null);
 
     const assignResult =
       pool.length > 0
         ? await allocate(tx, {
             allowedTeamIds, pool: "unassigned",
-            leadIds: pool.map((l) => l.id),
+            leadIds: pool,
             targetAgentId: leadReq.agentId,
             mode: "MANUAL",
             reason: `Approved agent lead request (${leadReq.id.slice(0, 8)})`,
@@ -148,7 +118,11 @@ export async function PATCH(
       tx,
     );
     return saved;
-  }, { isolationLevel: "Serializable", timeout: 30000 });
+  }, { isolationLevel: "Serializable", timeout: 30000 }).catch((error:unknown)=>{
+    if (allocationConflict(error) || (error instanceof Error && "code" in error && error.code === "P2025")) return "conflict" as const;
+    throw error;
+  });
+  if (updated === "conflict") return NextResponse.json({message:"Queue changed. Refresh and try again."},{status:409});
 
   if (updated === "unfinished") return NextResponse.json({error:"UNFINISHED", message:"This caller still has untouched students. Review again after the current batch."},{status:409});
   if (!updated) return NextResponse.json({error: "NO_CAPACITY", message: "No available leads or caller capacity. The request is still pending."}, {status: 409});

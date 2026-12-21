@@ -75,33 +75,33 @@ function getNavGroupsForRole(role: UserRole): NavGroup[] {
   const activity = item("/live", "Team activity", Activity);
   if (role === "TELECALLER") return [
     group("My day", item("/workspace","My day",Headphones), eod),
-    group("Call list", item("/dialer","Call list", PhoneCall)),
+    group("Dialer", item("/dialer","Dialer",PhoneCall), calls),
+    group("My leads", item("/leads","My leads",Users)),
     group("Callbacks", follow, urgent),
-    group(
-      "My leads",
-      item("/leads", "All students", Users),
-      item("/leads?pipeline=interested", "Interested", Flame),
-      item("/leads?pipeline=parent_discussion", "Parent call", CalendarClock),
-      item("/leads?pipeline=ready", "Ready for form", ClipboardCheck),
-      item("/leads?pipeline=declined", "Not interested", X),
-      register,
-      visits,
-      fees,
-    ),
+    group("Admissions", register, visits, fees),
   ];
   if (role === "SUPERVISOR") return [
     group("Dashboard", team, activity), group("Team leads", leads, assign, urgent),
     group("My team", item("/teams", "Team & callers", Users)),
     group("Calls", calls, follow), group("Admissions", register, visits, fees), group("Reports", reports, eod),
   ];
+  if (role === "COUNSELLOR") return [
+    group("Home", item("/overview","Overview",BarChart3)), group("Students", leads),
+    group("Calls", item("/dialer","Dialer",PhoneCall), calls),
+    group("Callbacks", follow, urgent), group("Admissions", register, visits, fees), group("Daily summaries",eod),
+  ];
+  if (role === "MARKETING" || role === "AUDITOR") return [
+    group("Home",item("/overview","Overview",BarChart3)),group("Students",leads),
+    group("Reports", reports,item("/analytics","Call analysis",LineChart),item("/marketing","Campaigns",Megaphone)),
+  ];
   const admin = role === "SUPER_ADMIN" || role === "ADMIN";
   return [
     group("Dashboard", ...(admin ? [item("/command","Today",LayoutDashboard)] : []), item("/overview","Overview",BarChart3)),
     group("Leads", leads, ...(admin ? [item("/imports","Import leads",FileSpreadsheet), assign] : [])),
     group("Calling", calls, follow, urgent),
-    group("Admissions", ...(["MARKETING","AUDITOR"].includes(role) ? [] : [register]), visits, fees),
+    group("Admissions", register, visits, fees),
     group("Team", item("/agents","Performance",Headphones), team, activity, ...(admin ? [item("/teams","Staff & roles",Users)] : [])),
-    group("Reports", reports, eod, item("/analytics","Call analysis",LineChart), item("/marketing","Campaigns",Megaphone)),
+    group("Reports", reports, ...(admin ? [item("/reports/weekly","Weekly performance",CalendarClock)] : []), eod, item("/analytics","Call analysis",LineChart), item("/marketing","Campaigns",Megaphone)),
     group("Settings", item("/settings","Settings & audit",Settings)),
   ];
 }
@@ -184,15 +184,15 @@ function AdminShellInner({
       const targetPipeline = new URLSearchParams(query).get("pipeline");
       return pathname === base && currentPipeline === targetPipeline;
     }
-    if (base === "/leads" && currentPipeline) return false;
+    if (base === "/reports" && pathname !== "/reports") return false;
     return pathname === base || pathname.startsWith(base + "/");
   };
   const activeGroup = navGroups.find(g => g.items.some(i => {
     const base = i.href.split("?")[0];
     return pathname === base || pathname.startsWith(base + "/");
   }));
-  const mobileTabs = navGroups.slice(0, actor.role === "TELECALLER" ? 4 : 5).map(g => ({
-    ...g.items[0], label: g.title === "Dashboard" ? "Home" : g.title === "Admissions" ? "Admits" : g.title,
+  const mobileTabs = navGroups.slice(0, 5).map(g => ({
+    ...g.items[0], label: g.title === "Dashboard" ? "Home" : g.title === "Admissions" ? "Admissions" : g.title,
   }));
   const initials = actor.name
     .split(" ")
@@ -254,7 +254,7 @@ function AdminShellInner({
                 </Link>
                 {!compact && group.items.length > 1 && (
                   <div className="ml-6 space-y-0.5 border-l border-slate-800 pl-3 pb-1">
-                    {group.items.map(sub => {
+                    {group.items.slice(group.items[0].label === group.title ? 1 : 0).map(sub => {
                       const subActive = isItemActive(sub.href);
                       return (
                         <Link key={sub.href} href={sub.href} onClick={() => setMobileOpen(false)}
@@ -375,13 +375,13 @@ function AdminShellInner({
           </div>
         </header>
 
-        <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-7 lg:pb-8">
+        <main className="crm-main min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:p-7 lg:pb-8">
           {activeGroup && activeGroup.items.length > 1 && (
-            <nav aria-label={activeGroup.title} className="mb-5 flex gap-5 overflow-x-auto border-b border-[var(--border-default)]">
+            <nav aria-label={activeGroup.title} className="mb-3 flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--border-default)]">
               {activeGroup.items.map(({href,label}) => {
                 const active = isItemActive(href);
                 return <Link key={href} href={href} aria-current={active ? "page" : undefined}
-                  className={`whitespace-nowrap border-b-2 pb-3 text-sm font-medium ${active ? "border-blue-600 text-blue-600 dark:text-blue-400" : "border-transparent text-[var(--text-secondary)] hover:text-blue-500"}`}>{label}</Link>;
+                  className={`inline-flex min-h-11 items-center whitespace-nowrap border-b-2 text-sm font-medium ${active ? "border-blue-600 text-blue-600 dark:text-blue-400" : "border-transparent text-[var(--text-secondary)] hover:text-blue-500"}`}>{label}</Link>;
               })}
             </nav>
           )}
@@ -400,7 +400,7 @@ function AdminShellInner({
         </main>
 
         {/* Role-Specific Mobile Bottom Tab Bar */}
-        <nav className="fixed right-0 bottom-0 left-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-1 backdrop-blur-sm lg:hidden">
+        <nav aria-label="Quick navigation" className="crm-bottom fixed right-0 bottom-0 left-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-1 backdrop-blur-sm lg:hidden">
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeGroup?.items[0].href === tab.href;
@@ -408,7 +408,7 @@ function AdminShellInner({
               <Link
                 key={tab.href}
                 href={tab.href}
-                className={`flex min-w-[56px] flex-col items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-semibold ${
+                aria-current={active ? "page" : undefined} className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[10px] font-semibold ${
                   active
                     ? "text-blue-600 dark:text-blue-400"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"

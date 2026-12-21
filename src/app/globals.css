@@ -234,3 +234,57 @@ select::-ms-expand {
     scroll-behavior: auto !important;
   }
 }
+
+/* All fixed actions share the same safe-area-aware navigation height. */
+.crm-main { overflow-wrap: break-word; }
+.crm-main :where(input, select, textarea, img) { max-width: 100%; }
+@media (max-width: 1023px) {
+  :root { --mobile-nav: calc(4rem + env(safe-area-inset-bottom, 0px)); }
+  .crm-bottom { height: var(--mobile-nav); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .crm-main { padding-bottom: calc(var(--mobile-nav) + 1.5rem); }
+  .dial-actions { bottom: var(--mobile-nav); }
+  .assignment-actions { bottom: calc(var(--mobile-nav) + .5rem); max-height: 40dvh; overflow-y:auto; }
+  .assignment-actions label { min-width:0; flex:1; }
+  .assignment-actions select { width:100%; min-width:0; }
+  .crm-main:has(.dial-actions) { scroll-padding-bottom: calc(var(--mobile-nav) + 5rem); }
+  html:has(.crm-bottom) { scroll-padding-bottom: calc(var(--mobile-nav) + 5rem); }
+}
+@media (max-width: 639px) {
+  .crm-main :where(select, input:not([type=checkbox]):not([type=radio]), textarea) { min-height: 44px; }
+  .crm-main :where(select, input, textarea):focus { font-size:16px; }
+  .lead-filters:not(.expanded) select { display:none; }
+  .lead-filters.expanded select { width:100%; }
+  .lead-filters button, .student-list a { min-height:44px; }
+  .student-list > div { align-items:center; padding: 1rem .8rem; gap:.55rem; }
+  .student-list p { font-size:.78rem; line-height:1.5; }
+  .student-list .font-mono { display:block; font-size:.9rem; font-weight:600; }
+  .student-list > div > div { flex-direction:column-reverse; align-items:stretch; }
+  .student-list a[href^="tel:"] { align-self:center; }
+  .mobile-records, .mobile-records tbody { display:block; min-width:0; width:100%; }
+  .mobile-records thead { position:absolute; height:1px; width:1px; overflow:hidden; clip-path: inset(50%); }
+  .mobile-records tbody tr { display:block; padding:.8rem 1rem; background:var(--bg-surface); }
+  .mobile-records tbody tr + tr { border-top:6px solid var(--bg-canvas); }
+  .mobile-records tbody td { display:grid; grid-template-columns: minmax(5.4rem,32%) minmax(0,1fr);
+    gap:.3rem; padding:.33rem 0; font-size:.83rem; white-space:normal; text-align:left; }
+  .mobile-records td::before { content:attr(data-label); color:var(--text-secondary); font-size:.73rem; font-weight:500; }
+  .mobile-records td > * { grid-column:2; min-width:0; flex-wrap:wrap; white-space:normal; overflow-wrap:anywhere; }
+  .mobile-records td:first-child:not([data-label="Select"]), .assignments-records td:nth-child(2) {
+    display:block; font-size:1rem; font-weight:600; padding-bottom:.6rem; }
+  .mobile-records td:first-child:not([data-label="Select"])::before, .assignments-records td:nth-child(2)::before { display:none; }
+  .assignments-records tr { position:relative; }
+  .assignments-records td:first-child { position:absolute; top:.65rem; right:.75rem; display:block; }
+  .assignments-records td:first-child::before { display:none; }
+  .assignments-records td:nth-child(2) { padding-right:2rem; }
+  .assignments-records input[type=checkbox] { height:1.5rem; width:1.5rem; }
+  .mobile-records td button { min-height: 42px; }
+  .mobile-records td:last-child:has(button) { display:flex; flex-wrap:wrap; }
+  .mobile-records td:last-child:has(button)::before { display:none; }
+  .mobile-records .truncate { white-space:normal; }
+}
+
+.lead-grid :is(th, td) { padding-inline: .55rem; }
+.lead-grid th { white-space: nowrap; }
+.lead-grid td { overflow-wrap: break-word; }
+.lead-grid td a { overflow-wrap: anywhere; }
+.lead-grid td :is(span, p) { max-width: 14rem; white-space: normal; }
+.lead-grid td .font-mono { white-space: nowrap; }
