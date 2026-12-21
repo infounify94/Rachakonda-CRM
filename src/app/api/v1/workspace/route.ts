@@ -147,7 +147,7 @@ export async function GET(request: Request) {
 
   const today={gte:startOfToday,lt:new Date(startOfToday.getTime()+86400000)};
   const caller=auth.actor.id;
-  const [ready,overdue,visits,attended,enrolled,approved,receipts]=await Promise.all([
+  const [ready,overdue,visits,attended,enrolled,approved,receipts,interestedTotal,parentDiscussionTotal,notConnectedTotal,declinedTotal]=await Promise.all([
     prisma.lead.count({where:{AND:[leadWhere,readyWhere],admissionFormSubmittedAt:null}}),
     prisma.followUpTask.count({where:{assignedToId:caller,status:"PENDING",dueAt:{lt:new Date()},lead:leadWhere}}),
     prisma.counsellingBooking.count({where:{lead:leadWhere,scheduledAt:today}}),
@@ -156,10 +156,24 @@ export async function GET(request: Request) {
     prisma.registrationPayment.aggregate({where:{status:"ADMIN_APPROVED",adminReviewedAt:today,
       lead:{admissions:{some:{convertedByAgentId:caller}}}},_sum:{amountInr:true}}),
     prisma.registrationPayment.count({where:{uploadedById:caller,status:{in:["PENDING_TL","TL_VERIFIED"]}}}),
+    prisma.lead.count({where:{...leadWhere,latestInterest:{in:["HIGHLY_INTERESTED","INTERESTED","WANTS_BROCHURE","WANTS_DEMO","WANTS_COUNSELLING"]}}}),
+    prisma.lead.count({where:{...leadWhere,latestInterest:"NEEDS_PARENT_DISCUSSION"}}),
+    prisma.lead.count({where:{...leadWhere,latestConnectivity:{in:["NO_ANSWER","BUSY","SWITCHED_OFF","NOT_REACHABLE","OUT_OF_COVERAGE","CALL_DECLINED","INVALID_NUMBER","CALL_DROPPED"]}}}),
+    prisma.lead.count({where:{...leadWhere,latestInterest:{in:["NOT_INTERESTED","ALREADY_ENROLLED_ELSEWHERE","NOT_ELIGIBLE","WRONG_AUDIENCE"]}}}),
   ]);
   return NextResponse.json({
     mobile:{ready,overdue,visits,receipts,enrolled,revenue:approved._sum.amountInr??0,
       incentive:estimate(attended,enrolled,user?.incentivePerVisitInr??0,user?.incentivePerAdmissionInr??0)},
+    pipelineCounts:{
+      remaining: untouchedCount,
+      contacted: completedOrClosedCount,
+      interested: interestedTotal,
+      parentDiscussion: parentDiscussionTotal,
+      ready,
+      notConnected: notConnectedTotal,
+      declined: declinedTotal,
+      admitted: admissions.total,
+    },
     agent: user,
     today: {
       admissionsToday: admissions.total,

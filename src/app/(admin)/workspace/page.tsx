@@ -48,6 +48,16 @@ interface WorkspaceResponse {
     availabilityStatus: "ONLINE" | "ON_BREAK" | "OFFLINE";
   };
   mobile:{ready:number;overdue:number;visits:number;receipts:number;enrolled:number;revenue:number;incentive:number};
+  pipelineCounts?: {
+    remaining: number;
+    contacted: number;
+    interested: number;
+    parentDiscussion: number;
+    ready: number;
+    notConnected: number;
+    declined: number;
+    admitted: number;
+  };
   today: {
     admissionsToday: number;
     assignedActive: number;
@@ -82,13 +92,34 @@ export default function WorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [requestCount, setRequestCount] = useState("10");
+  const [selectedDistrict, setSelectedDistrict] = useState("");
+  const [districts, setDistricts] = useState<{ district: string; unassigned: number }[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("crm_preferred_district");
+      if (saved) setSelectedDistrict(saved);
+    } catch {}
+  }, []);
+
+  const handleDistrictChange = (val: string) => {
+    setSelectedDistrict(val);
+    try {
+      if (val) window.localStorage.setItem("crm_preferred_district", val);
+      else window.localStorage.removeItem("crm_preferred_district");
+    } catch {}
+  };
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<WorkspaceResponse>("/api/v1/workspace");
+      const [res, distRes] = await Promise.all([
+        apiFetch<WorkspaceResponse>("/api/v1/workspace"),
+        apiFetch<{ districts: { district: string; unassigned: number }[] }>("/api/v1/leads/districts").catch(() => ({ districts: [] })),
+      ]);
       setData(res);
+      setDistricts(distRes.districts.filter((d) => d.unassigned > 0));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load workspace");
     } finally {
@@ -125,16 +156,19 @@ export default function WorkspacePage() {
     setBusyAction(true);
     setError(null);
     try {
-      const res = await apiFetch<{ autoAssigned?: boolean; assignedCount?: number }>(
+      const res = await apiFetch<{ autoAssigned?: boolean; assignedCount?: number; district?: string | null }>(
         "/api/v1/lead-requests",
         {
           method: "POST",
-          body: JSON.stringify({ requestedCount: Number(requestCount) }),
+          body: JSON.stringify({
+            requestedCount: Number(requestCount),
+            district: selectedDistrict || null,
+          }),
         },
       );
       if (res.autoAssigned && (res.assignedCount ?? 0) > 0) {
         showToast({
-          title: `Assigned ${res.assignedCount} new students to your call queue!`,
+          title: `Assigned ${res.assignedCount} new students${res.district ? ` from ${res.district}` : ""} to your call queue!`,
           tone: "success",
         });
       } else {
@@ -273,6 +307,41 @@ export default function WorkspacePage() {
         </div>
       </section>
 
+      {/* My Students by Status — Quick Jump Sections */}
+      {data.pipelineCounts && (
+        <section className="crm-card p-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
+              My Students by Status
+            </h2>
+            <Link href="/leads" className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
+              View All →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+            {[
+              { label: "Untouched", value: data.pipelineCounts.remaining, href: "/leads?pipeline=remaining", tone: "text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300" },
+              { label: "Contacted", value: data.pipelineCounts.contacted, href: "/leads?pipeline=contacted", tone: "text-slate-800 bg-slate-50 border-slate-200 dark:bg-slate-800/60 dark:border-slate-700 dark:text-slate-200" },
+              { label: "Interested", value: data.pipelineCounts.interested, href: "/leads?pipeline=interested", tone: "text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300" },
+              { label: "Parent Call", value: data.pipelineCounts.parentDiscussion, href: "/leads?pipeline=parent_discussion", tone: "text-indigo-700 bg-indigo-50 border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300" },
+              { label: "Ready Form", value: data.pipelineCounts.ready, href: "/leads?pipeline=ready", tone: "text-blue-700 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-800 dark:text-blue-300" },
+              { label: "Not Conn.", value: data.pipelineCounts.notConnected, href: "/leads?pipeline=not_connected", tone: "text-orange-700 bg-orange-50 border-orange-200 dark:bg-orange-950/40 dark:border-orange-800 dark:text-orange-300" },
+              { label: "Not Inter.", value: data.pipelineCounts.declined, href: "/leads?pipeline=declined", tone: "text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300" },
+              { label: "Admitted", value: data.pipelineCounts.admitted, href: "/admissions", tone: "text-teal-700 bg-teal-50 border-teal-200 dark:bg-teal-950/40 dark:border-teal-800 dark:text-teal-300" },
+            ].map((s) => (
+              <Link
+                key={s.label}
+                href={s.href}
+                className={`flex flex-col rounded-xl border px-3 py-2 transition hover:shadow-xs ${s.tone}`}
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{s.label}</span>
+                <span className="mt-0.5 text-lg font-bold tabular-nums">{s.value}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Today's Scorecard Bento Grid */}
       <div className="hidden gap-3 md:grid md:grid-cols-3 lg:grid-cols-6">
         <Link href="/admissions?days=1"><MetricTile label="Admissions today" value={data.today.admissionsToday} tone="emerald" /></Link>
@@ -382,13 +451,29 @@ export default function WorkspacePage() {
               {data.leadQuota.eligibilityReason}
             </p>
 
-            <div className="mt-4 flex items-center gap-2">
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <select
+                value={selectedDistrict}
+                onChange={(e) => handleDistrictChange(e.target.value)}
+                disabled={busyAction || data.leadQuota.hasPendingRequest}
+                aria-label="Choose district zone"
+                className="h-11 min-w-[160px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">
+                  Any District ({districts.reduce((s, d) => s + d.unassigned, 0).toLocaleString("en-IN")})
+                </option>
+                {districts.map((d) => (
+                  <option key={d.district} value={d.district}>
+                    {d.district} ({d.unassigned.toLocaleString("en-IN")})
+                  </option>
+                ))}
+              </select>
               <select
                 value={requestCount}
                 onChange={(e) => setRequestCount(e.target.value)}
                 disabled={busyAction || data.leadQuota.hasPendingRequest}
                 aria-label="Number of leads to request"
-                className="h-11 w-24 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
+                className="h-11 w-28 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="10">10 leads</option>
                 <option value="20">20 leads</option>
@@ -401,10 +486,14 @@ export default function WorkspacePage() {
                   data.leadQuota.hasPendingRequest
                 }
                 onClick={handleRequestLeads}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
+                className="inline-flex min-h-11 min-w-[180px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
               >
                 <PlusCircle className="h-3.5 w-3.5 shrink-0" />
-                {data.leadQuota.hasPendingRequest ? "Pending Review" : `Get Next ${requestCount} Students`}
+                {data.leadQuota.hasPendingRequest
+                  ? "Pending Review"
+                  : selectedDistrict
+                    ? `Get ${requestCount} (${selectedDistrict})`
+                    : `Get Next ${requestCount} Students`}
               </button>
             </div>
 

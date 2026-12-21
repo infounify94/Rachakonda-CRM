@@ -52,6 +52,9 @@ export default function AdmissionForm(){
             Send on WhatsApp
           </a>
         )}
+        <Link href="/dialer" className="inline-block rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          Back to Call List
+        </Link>
       </div>
     </section>
   );
@@ -65,7 +68,23 @@ export default function AdmissionForm(){
       setApplication(res.applicationNo);window.scrollTo(0,0);
     }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }}>
-    <h1 className="text-xl font-bold">Admission form · {lead.leadCode}</h1>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <Link href={`/leads/${lead.id}`} className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
+          ← Back to student profile
+        </Link>
+        <h1 className="text-xl font-bold">Admission form · {lead.leadCode}</h1>
+        <p className="mt-0.5 text-xs text-slate-600">
+          Student not ready right now? You can leave this page safely — they remain saved under <strong>My leads → Ready for Form</strong>.
+        </p>
+      </div>
+      <Link
+        href="/leads?pipeline=ready"
+        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+      >
+        Fill Later (My Ready Leads)
+      </Link>
+    </div>
     {lead.admissionFormSubmittedAt && <div>Application {lead.applicationNo} {payment}</div>}
     <div className="grid gap-4 text-sm sm:grid-cols-2">{fields.map(([key,label],i)=>
       <label key={key}>{label}{i<4?" *":""}<input required={i<4} className={input} name={key} defaultValue={lead[key]??""} type={key==="guardianPhoneE164"?"tel":key==="entranceExamRank"?"number":"text"} min={1}/></label>)}
@@ -75,6 +94,16 @@ export default function AdmissionForm(){
     </div>
     <p className="text-sm">Submitting creates an application. The ₹2,500 registration receipt is verified separately.</p>
     {error&&<p role="alert" className="text-red-600">{error}</p>}
-    <button disabled={busy} className="rounded-lg bg-blue-700 px-5 py-3 text-white">{busy?"Saving…":"Submit admission form"}</button>
+    <div className="flex flex-wrap items-center gap-3">
+      <button disabled={busy} className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+        {busy ? "Saving…" : "Submit admission form"}
+      </button>
+      <Link
+        href={`/leads/${lead.id}`}
+        className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+      >
+        Save Later / Back
+      </Link>
+    </div>
   </form>;
 }

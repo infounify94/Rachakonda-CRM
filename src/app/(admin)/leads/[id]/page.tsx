@@ -154,7 +154,7 @@ export default function LeadDetailPage() {
   const [editingNotes, setEditingNotes] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
-  const [actionMsg, setActionMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [actionMsg, setActionMsg] = useState<{ tone: "success" | "error"; text: string; showFormLink?: boolean } | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
 
   const loadLead = useCallback(async () => {
@@ -206,6 +206,8 @@ export default function LeadDetailPage() {
           followUpReason: scheduleFollowUp ? followUpReason : null,
         }}),
       });
+      const savedReady =
+        isConn && ["INTERESTED", "HIGHLY_INTERESTED", "WANTS_COUNSELLING"].includes(interest);
       attemptKey.current = null;
       timing.reset();
     setConnectivity("");
@@ -215,7 +217,13 @@ export default function LeadDetailPage() {
       setScheduleFollowUp(false);
       setObjectionTags([]);
       setCallNotes("");
-      setActionMsg({ tone: "success", text: "Call disposition and timeline saved." });
+      setActionMsg({
+        tone: "success",
+        text: savedReady
+          ? "Call saved under Interested / Ready for Form. You can fill the admission form now or anytime later."
+          : "Call disposition and timeline saved.",
+        showFormLink: savedReady,
+      });
       showToast({ title: "Call disposition saved", tone: "success" });
       await loadLead();
     } catch (err) {
@@ -460,7 +468,15 @@ export default function LeadDetailPage() {
           ) : (
             <ShieldAlert className="h-4 w-4 shrink-0" />
           )}
-          {actionMsg.text}
+          <span>{actionMsg.text}</span>
+          {actionMsg.showFormLink && (
+            <Link
+              href={`/admissions/new?leadId=${lead.id}`}
+              className="ml-auto shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              Open Admission Form →
+            </Link>
+          )}
         </div>
       )}
 

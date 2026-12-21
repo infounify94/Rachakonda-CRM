@@ -15,15 +15,45 @@ interface RawDistrictRow {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireApiAuth(request, { permission: "leads:assign" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
+  const isTelecaller = auth.actor.role === "TELECALLER";
   const isSupervisor = auth.actor.role === "SUPERVISOR";
+  const isAdmin = auth.actor.role === "SUPER_ADMIN" || auth.actor.role === "ADMIN";
+  if (!isTelecaller && !isSupervisor && !isAdmin) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "You do not have permission to view district counts." },
+      { status: 403 },
+    );
+  }
+
   const teamIds = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
 
+  // Telecallers see ONLY aggregate unassigned district counts matching auto-assign eligibility (zero PII).
   // Supervisors see the shared unassigned pool + leads in their own teams.
   // Admins / Super Admins see full counts across the database.
-  const rows = isSupervisor
+  const rows = isTelecaller
+    ? await prisma.$queryRaw<RawDistrictRow[]>`
+        SELECT
+          NULLIF(TRIM(COALESCE(district, '')), '') AS raw_district,
+          0::int AS total,
+          COUNT(*)::int AS unassigned,
+          0::int AS assigned,
+          0::int AS flagged_delete,
+          0::int AS has_extra_fields
+        FROM leads
+        WHERE assigned_agent_id IS NULL
+          AND is_dnc = false
+          AND allow_call = true
+          AND stage = 'NEW'
+          AND total_call_attempts = 0
+          AND latest_connectivity IS NULL
+          AND (custom_fields IS NULL OR NOT (custom_fields ? 'deletionFlag'))
+          AND (assigned_team_id IS NULL OR assigned_team_id = ANY(${teamIds}::uuid[]))
+        GROUP BY 1
+      `
+    : isSupervisor
     ? await prisma.$queryRaw<RawDistrictRow[]>`
         SELECT
           NULLIF(TRIM(COALESCE(district, '')), '') AS raw_district,

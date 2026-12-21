@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { UserRole } from "@prisma/client";
 import {
   Activity,
@@ -77,7 +77,17 @@ function getNavGroupsForRole(role: UserRole): NavGroup[] {
     group("My day", item("/workspace","My day",Headphones), eod),
     group("Call list", item("/dialer","Call list", PhoneCall)),
     group("Callbacks", follow, urgent),
-    group("My leads", leads, register, visits, fees),
+    group(
+      "My leads",
+      item("/leads", "All students", Users),
+      item("/leads?pipeline=interested", "Interested", Flame),
+      item("/leads?pipeline=parent_discussion", "Parent call", CalendarClock),
+      item("/leads?pipeline=ready", "Ready for form", ClipboardCheck),
+      item("/leads?pipeline=declined", "Not interested", X),
+      register,
+      visits,
+      fees,
+    ),
   ];
   if (role === "SUPERVISOR") return [
     group("Dashboard", team, activity), group("Team leads", leads, assign, urgent),
@@ -130,6 +140,8 @@ function AdminShellInner({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const currentPipeline = searchParams.get("pipeline");
 
   const router = useRouter();
   const { theme, toggleTheme } = useUi();
@@ -166,7 +178,19 @@ function AdminShellInner({
     items: group.items.filter(item => item.href !== "/teams").map(item =>
       item.href === "/command" ? { ...item, href: "/crm" } : item),
   } : group);
-  const activeGroup = navGroups.find(g => g.items.some(i => pathname === i.href || pathname.startsWith(i.href + "/")));
+  const isItemActive = (href: string) => {
+    const [base, query] = href.split("?");
+    if (query) {
+      const targetPipeline = new URLSearchParams(query).get("pipeline");
+      return pathname === base && currentPipeline === targetPipeline;
+    }
+    if (base === "/leads" && currentPipeline) return false;
+    return pathname === base || pathname.startsWith(base + "/");
+  };
+  const activeGroup = navGroups.find(g => g.items.some(i => {
+    const base = i.href.split("?")[0];
+    return pathname === base || pathname.startsWith(base + "/");
+  }));
   const mobileTabs = navGroups.slice(0, actor.role === "TELECALLER" ? 4 : 5).map(g => ({
     ...g.items[0], label: g.title === "Dashboard" ? "Home" : g.title === "Admissions" ? "Admits" : g.title,
   }));
@@ -183,9 +207,11 @@ function AdminShellInner({
       <div className="flex h-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-on-dark)]">
         <div className="flex h-16 items-center justify-between border-b border-slate-800/80 px-4">
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
-              RC
-            </div>
+            <img
+              src="/icon.png"
+              alt="Rachakonda CRM"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+            />
             {!compact && (
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-white">Rachakonda CRM</div>
@@ -229,7 +255,7 @@ function AdminShellInner({
                 {!compact && group.items.length > 1 && (
                   <div className="ml-6 space-y-0.5 border-l border-slate-800 pl-3 pb-1">
                     {group.items.map(sub => {
-                      const subActive = pathname === sub.href || pathname.startsWith(sub.href + "/");
+                      const subActive = isItemActive(sub.href);
                       return (
                         <Link key={sub.href} href={sub.href} onClick={() => setMobileOpen(false)}
                           aria-current={subActive ? "page" : undefined}
@@ -353,7 +379,7 @@ function AdminShellInner({
           {activeGroup && activeGroup.items.length > 1 && (
             <nav aria-label={activeGroup.title} className="mb-5 flex gap-5 overflow-x-auto border-b border-[var(--border-default)]">
               {activeGroup.items.map(({href,label}) => {
-                const active = pathname === href || pathname.startsWith(href + "/");
+                const active = isItemActive(href);
                 return <Link key={href} href={href} aria-current={active ? "page" : undefined}
                   className={`whitespace-nowrap border-b-2 pb-3 text-sm font-medium ${active ? "border-blue-600 text-blue-600 dark:text-blue-400" : "border-transparent text-[var(--text-secondary)] hover:text-blue-500"}`}>{label}</Link>;
               })}

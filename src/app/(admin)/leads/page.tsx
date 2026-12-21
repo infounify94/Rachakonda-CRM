@@ -531,20 +531,51 @@ function LeadsContent() {
     router.replace(qs ? `/leads?${qs}` : "/leads", { scroll: false });
   };
 
-  const presetViews = [
-    { label: "All Active", qs: "", active: activeFilterCount === 0 && viewMode === "table" },
-    { label: "Unassigned", qs: "unassigned=true", active: unassignedOnly },
-    { label: "Interested", qs: "stage=QUALIFIED_INTERESTED", active: stageFilter === "QUALIFIED_INTERESTED" },
-    { label: "Counselling", qs: "stage=COUNSELLING_BOOKED", active: stageFilter === "COUNSELLING_BOOKED" },
-    { label: "Admitted", qs: "stage=ADMITTED", active: stageFilter === "ADMITTED" },
-    { label: "Do Not Contact", qs: "dnc=true", active: dncOnly },
-  ];
+  const presetViews =
+    actorRole === "TELECALLER"
+      ? [
+          { label: "All My Leads", qs: "", active: activeFilterCount === 0 && !pipeline && viewMode === "table" },
+          { label: "Untouched", qs: "pipeline=remaining", active: pipeline === "remaining" },
+          { label: "Contacted", qs: "pipeline=contacted", active: pipeline === "contacted" },
+          { label: "Interested", qs: "pipeline=interested", active: pipeline === "interested" },
+          { label: "Parent Call", qs: "pipeline=parent_discussion", active: pipeline === "parent_discussion" },
+          { label: "Ready for Form", qs: "pipeline=ready", active: pipeline === "ready" },
+          { label: "Callbacks", qs: "pipeline=callbacks", active: pipeline === "callbacks" },
+          { label: "Not Connected", qs: "pipeline=not_connected", active: pipeline === "not_connected" },
+          { label: "Not Interested", qs: "pipeline=declined", active: pipeline === "declined" },
+          { label: "Admitted", qs: "stage=ADMITTED", active: stageFilter === "ADMITTED" },
+          { label: "DNC", qs: "dnc=true", active: dncOnly },
+        ]
+      : [
+          { label: "All Active", qs: "", active: activeFilterCount === 0 && !pipeline && viewMode === "table" },
+          { label: "Unassigned", qs: "unassigned=true", active: unassignedOnly },
+          { label: "Untouched", qs: "pipeline=remaining", active: pipeline === "remaining" },
+          { label: "Contacted", qs: "pipeline=contacted", active: pipeline === "contacted" },
+          { label: "Interested", qs: "pipeline=interested", active: pipeline === "interested" || stageFilter === "QUALIFIED_INTERESTED" },
+          { label: "Parent Call", qs: "pipeline=parent_discussion", active: pipeline === "parent_discussion" },
+          { label: "Ready for Form", qs: "pipeline=ready", active: pipeline === "ready" },
+          { label: "Not Connected", qs: "pipeline=not_connected", active: pipeline === "not_connected" },
+          { label: "Not Interested", qs: "pipeline=declined", active: pipeline === "declined" },
+          { label: "Counselling", qs: "stage=COUNSELLING_BOOKED", active: stageFilter === "COUNSELLING_BOOKED" },
+          { label: "Admitted", qs: "stage=ADMITTED", active: stageFilter === "ADMITTED" },
+          { label: "Do Not Contact", qs: "dnc=true", active: dncOnly },
+        ];
 
   return (
     <div className="space-y-5">
       {pipeline && <div className="flex items-center justify-between rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
-        <span>{pipeline==="ready"?"Choose a student to open the admission form":"Dashboard filter · "+pipeline}</span>
-        <button onClick={()=>updateParams({pipeline:null,assignedAgentId:null,page:null})}>Clear filter ×</button>
+        <span>
+          {pipeline === "ready"
+            ? "Interested students ready for the admission form — click a student to open their profile or form."
+            : pipeline === "parent_discussion"
+              ? "Students waiting for parent / guardian discussion."
+              : pipeline === "not_connected"
+                ? "Calls that did not connect yet — retry when due."
+                : pipeline === "declined"
+                  ? "Students marked Not Interested / Not Eligible / Enrolled Elsewhere."
+                  : `Section filter · ${pipeline.replaceAll("_", " ")}`}
+        </span>
+        <button className="font-semibold underline" onClick={()=>updateParams({pipeline:null,assignedAgentId:null,page:null})}>Clear filter ×</button>
       </div>}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">

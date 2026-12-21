@@ -771,22 +771,34 @@ export default function PowerDialerPage() {
                 />
               </div>
 
-              {isConnected && interest && interest !== "DO_NOT_CONTACT" && (
-                <button type="submit" value="student" disabled={!canSave || submitting}
-                  className="w-full rounded-xl border border-emerald-600 px-3 py-3 text-sm font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-400">
-                  Save & open counselling / admission
-                </button>
-              )}
-              {/* Desktop inline submit */}
-              <div className="hidden justify-end lg:flex">
-                <button
-                  type="submit"
-                  disabled={submitting || !canSave}
-                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
-                >
-                  {submitting ? "Saving…" : "Save & next"}
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+              {/* Desktop & Mobile Save Actions — Save Only is ALWAYS primary! */}
+              <div className="space-y-2.5 border-t border-[var(--border-default)] pt-4">
+                <div className="hidden justify-end lg:flex">
+                  <button
+                    type="submit"
+                    disabled={submitting || !canSave}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
+                  >
+                    {submitting ? "Saving…" : "Save Outcome & Next"}
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {isConnected && interest && ["INTERESTED", "HIGHLY_INTERESTED", "WANTS_COUNSELLING"].includes(interest) && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                    <p className="text-[11px] leading-relaxed text-emerald-900 dark:text-emerald-200">
+                      <strong>Student not ready to pay now?</strong> Just tap <strong>Save Outcome &amp; Next</strong> — they stay safely in <strong>My leads → Interested / Ready for Form</strong> so you can fill the form later.
+                    </p>
+                    <button
+                      type="submit"
+                      value="student"
+                      disabled={!canSave || submitting}
+                      className="mt-2 inline-flex w-full items-center justify-center rounded-lg border border-emerald-600 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                    >
+                      Only if ready to apply now → Save &amp; Open Admission Form
+                    </button>
+                  </div>
+                )}
               </div>
             </form>
           </div>

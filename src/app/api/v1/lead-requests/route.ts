@@ -6,11 +6,13 @@ import { prisma } from "@/lib/prisma";
 import { requireApiAuth } from "@/server/auth/rbac";
 import { writeAuditLog } from "@/server/modules/audit";
 import { allocate } from "@/server/modules/assignments/assignment-engine";
+import { getDistrictMatchTerms } from "@/lib/district-normalize";
 
 export const dynamic = "force-dynamic";
 
 const createLeadRequestSchema = z.object({
   requestedCount: z.union([z.literal(10), z.literal(20)]),
+  district: z.string().max(100).optional().nullable(),
   reason: z.string().max(255).optional(),
 });
 
@@ -20,6 +22,7 @@ async function pickEligibleLeadIds(
     limit: number;
     teamIds: string[] | null;
     preferredLanguages: string[] | null;
+    district?: string | null;
     excludeIds: string[];
   },
 ): Promise<string[]> {
@@ -32,6 +35,18 @@ async function pickEligibleLeadIds(
     opts.preferredLanguages && opts.preferredLanguages.length > 0
       ? Prisma.sql`AND preferred_language = ANY(${opts.preferredLanguages}::text[])`
       : Prisma.empty;
+  let districtClause = Prisma.empty;
+  if (opts.district && opts.district.trim()) {
+    const trimmed = opts.district.trim();
+    if (trimmed === "(UNSPECIFIED)") {
+      districtClause = Prisma.sql`AND (district IS NULL OR TRIM(district) = '')`;
+    } else {
+      const terms = getDistrictMatchTerms(trimmed).map((t) => t.toUpperCase());
+      if (terms.length > 0) {
+        districtClause = Prisma.sql`AND UPPER(TRIM(COALESCE(district, ''))) = ANY(${terms}::text[])`;
+      }
+    }
+  }
   const excludeClause =
     opts.excludeIds.length > 0
       ? Prisma.sql`AND id <> ALL(${opts.excludeIds}::uuid[])`
@@ -48,6 +63,7 @@ async function pickEligibleLeadIds(
       AND total_call_attempts = 0
       AND latest_connectivity IS NULL
       AND (custom_fields IS NULL OR NOT (custom_fields ? 'deletionFlag'))
+      ${districtClause}
       ${langClause}
       ${excludeClause}
     ORDER BY lead_score DESC, created_at ASC, id ASC
@@ -121,7 +137,10 @@ export async function POST(request: Request) {
     }
 
     const requestedCount = parsed.data.requestedCount;
-    const reasonText = parsed.data.reason?.trim() || "Ready for next batch";
+    const requestedDistrict = parsed.data.district?.trim() || null;
+    const reasonText =
+      parsed.data.reason?.trim() ||
+      (requestedDistrict ? `Ready for next batch (${requestedDistrict})` : "Ready for next batch");
 
     if (autoAssignEnabled) {
       const caller = await tx.user.findUnique({
@@ -141,7 +160,7 @@ export async function POST(request: Request) {
       const preferredLanguages = caller?.preferredLanguages ?? [];
       const pickedIds: string[] = [];
 
-      // 1. Prefer caller's own team reserve (matching languages first, then any)
+      // 1. Prefer caller's own team reserve (matching district + languages first, then any language in district)
       if (agentTeamIds.length > 0 && pickedIds.length < requestedCount) {
         if (preferredLanguages.length > 0) {
           pickedIds.push(
@@ -149,6 +168,7 @@ export async function POST(request: Request) {
               limit: requestedCount - pickedIds.length,
               teamIds: agentTeamIds,
               preferredLanguages,
+              district: requestedDistrict,
               excludeIds: pickedIds,
             })),
           );
@@ -159,13 +179,14 @@ export async function POST(request: Request) {
               limit: requestedCount - pickedIds.length,
               teamIds: agentTeamIds,
               preferredLanguages: null,
+              district: requestedDistrict,
               excludeIds: pickedIds,
             })),
           );
         }
       }
 
-      // 2. Top up from shared unassigned pool (matching languages first, then any)
+      // 2. Top up from shared unassigned pool (same chosen district if specified)
       if (pickedIds.length < requestedCount) {
         if (preferredLanguages.length > 0) {
           pickedIds.push(
@@ -173,6 +194,7 @@ export async function POST(request: Request) {
               limit: requestedCount - pickedIds.length,
               teamIds: null,
               preferredLanguages,
+              district: requestedDistrict,
               excludeIds: pickedIds,
             })),
           );
@@ -183,10 +205,22 @@ export async function POST(request: Request) {
               limit: requestedCount - pickedIds.length,
               teamIds: null,
               preferredLanguages: null,
+              district: requestedDistrict,
               excludeIds: pickedIds,
             })),
           );
         }
+      }
+
+      // If caller specifically requested a district that currently has 0 unassigned leads, fail softly with 409
+      if (requestedDistrict && pickedIds.length === 0) {
+        return NextResponse.json(
+          {
+            error: "DISTRICT_EMPTY",
+            message: `No unassigned students left in ${requestedDistrict}. Pick another district or "Any District".`,
+          },
+          { status: 409 },
+        );
       }
 
       if (pickedIds.length > 0) {
@@ -195,7 +229,9 @@ export async function POST(request: Request) {
           leadIds: pickedIds,
           targetAgentId: agentId,
           mode: "MANUAL",
-          reason: `Self-service auto-assign batch (${requestedCount} requested)`,
+          reason: requestedDistrict
+            ? `Self-service auto-assign batch (${requestedCount}, ${requestedDistrict})`
+            : `Self-service auto-assign batch (${requestedCount} requested)`,
           actorId: agentId,
         });
 
@@ -208,7 +244,9 @@ export async function POST(request: Request) {
               status: "APPROVED",
               assignedCount: assignResult.assigned.length,
               reviewedAt: new Date(),
-              reviewNote: "Auto-assigned instantly (0 untouched remaining)",
+              reviewNote: requestedDistrict
+                ? `Auto-assigned instantly from ${requestedDistrict}`
+                : "Auto-assigned instantly (0 untouched remaining)",
               reason: reasonText,
             },
           });
@@ -219,9 +257,10 @@ export async function POST(request: Request) {
               action: "LEAD_REQUEST_AUTO_ASSIGNED",
               entityType: "LeadRequest",
               entityId: reqRecord.id,
-              summary: `Auto-assigned ${assignResult.assigned.length} of ${requestedCount} lead(s) to ${caller?.name ?? "caller"}`,
+              summary: `Auto-assigned ${assignResult.assigned.length} of ${requestedCount} lead(s)${requestedDistrict ? ` from ${requestedDistrict}` : ""} to ${caller?.name ?? "caller"}`,
               metadata: {
                 requestedCount,
+                district: requestedDistrict,
                 assignedCount: assignResult.assigned.length,
                 skippedCount: assignResult.skipped.length,
               },
@@ -233,6 +272,7 @@ export async function POST(request: Request) {
             {
               request: reqRecord,
               assignedCount: assignResult.assigned.length,
+              district: requestedDistrict,
               autoAssigned: true,
             },
             { status: 201 },
