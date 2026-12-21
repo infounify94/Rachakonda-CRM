@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#091120"/>
+      <stop offset="52%" stop-color="#112456"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="blueGlow" cx="76%" cy="24%" r="58%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.34"/>
+      <stop offset="58%" stop-color="#2563EB" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#091120" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amberGlow" cx="68%" cy="74%" r="36%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="letterGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="45%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#030712" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed square background (Android/iOS mask corners automatically) -->
+  <rect width="1024" height="1024" rx="220" ry="220" fill="url(#bgGrad)"/>
+  <rect width="1024" height="1024" rx="220" ry="220" fill="url(#blueGlow)"/>
+  <rect width="1024" height="1024" rx="220" ry="220" fill="url(#amberGlow)"/>
+
+  <!-- Subtle outer precision ring -->
+  <circle cx="512" cy="512" r="378" fill="none" stroke="#93C5FD" stroke-opacity="0.09" stroke-width="2.5"/>
+
+  <!-- Centered optical group -->
+  <g transform="translate(8, 12)">
+    <!-- Clean concentric signal arcs floating neatly outside the bowl (zero collision) -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M 678 248 A 140 140 0 0 1 788 358" stroke="#93C5FD" stroke-width="22" stroke-opacity="0.88"/>
+      <path d="M 702 182 A 208 208 0 0 1 854 334" stroke="#60A5FA" stroke-width="22" stroke-opacity="0.48"/>
+    </g>
+
+    <!-- Bold geometric 'R' monogram -->
+    <g filter="url(#softShadow)">
+      <!-- Main R body (stem + bowl + upper diagonal leg) -->
+      <path fill="url(#letterGrad)" fill-rule="evenodd" d="
+        M 244 252
+        L 490 252
+        C 618 252 688 320 688 424
+        C 688 508 640 564 558 584
+        L 622 668
+        L 492 668
+        L 434 590
+        L 364 590
+        L 364 768
+        L 244 768
+        Z
+        M 364 352
+        L 364 494
+        L 480 494
+        C 542 494 570 468 570 423
+        C 570 378 542 352 480 352
+        Z
+      "/>
+
+      <!-- Seamless golden-amber lower leg accent (exact matching diagonal slope, crisp white gap!) -->
+      <!-- Left slope: (434,590)->(568,768) => at y=690 x=509; Right slope: (558,584)->(698,768) => at y=690 x=639 -->
+      <path fill="url(#amberGrad)" d="
+        M 509 690
+        L 639 690
+        L 698 768
+        L 568 768
+        Z
+      "/>
+
+      <!-- Crisp amber dot floating cleanly above-left of inner arc origin -->
+      <circle cx="642" cy="212" r="22" fill="url(#amberGrad)"/>
+    </g>
+  </g>
+</svg>

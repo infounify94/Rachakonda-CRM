@@ -180,7 +180,7 @@ export async function GET(request: Request) {
         ? "You already have a pending lead request awaiting Admin/Supervisor review."
         : untouchedCount > MAX_PENDING_UNTOUCHED_FOR_REQUEST
           ? `Save a call result for each of the ${untouchedCount} remaining students to unlock your next batch.`
-          : "Ready for 10 or 20 new students. Your team lead or admin will review the request.",
+          : "Ready for 10 or 20 new students — assigned instantly when you tap below.",
     },
     nextLead: formattedQueue[0] ?? null,
     queue: formattedQueue,

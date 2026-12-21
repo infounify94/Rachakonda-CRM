@@ -125,11 +125,24 @@ export default function WorkspacePage() {
     setBusyAction(true);
     setError(null);
     try {
-      await apiFetch("/api/v1/lead-requests", {
-        method: "POST",
-        body: JSON.stringify({ requestedCount: Number(requestCount) }),
-      });
-      showToast({ title: `Requested ${requestCount} more leads`, tone: "success" });
+      const res = await apiFetch<{ autoAssigned?: boolean; assignedCount?: number }>(
+        "/api/v1/lead-requests",
+        {
+          method: "POST",
+          body: JSON.stringify({ requestedCount: Number(requestCount) }),
+        },
+      );
+      if (res.autoAssigned && (res.assignedCount ?? 0) > 0) {
+        showToast({
+          title: `Assigned ${res.assignedCount} new students to your call queue!`,
+          tone: "success",
+        });
+      } else {
+        showToast({
+          title: `Requested ${requestCount} more leads (queued for team lead review)`,
+          tone: "success",
+        });
+      }
       await loadWorkspace();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Could not request leads";
@@ -253,7 +266,7 @@ export default function WorkspacePage() {
         <p className="mt-1 text-sm text-blue-100">Check due callbacks first. Call from your mobile, return here and save the result, duration and next step. Calls are logged manually.</p>
         <p className="mt-3 text-sm font-semibold">{data.today.pendingUntouched ? `${data.today.pendingUntouched} students still need a first attempt` : data.leadQuota.hasPendingRequest ? "Batch requested · awaiting approval" : "Ready for your next batch"}</p>
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm font-semibold">
-          {!data.today.pendingUntouched && !data.leadQuota.hasPendingRequest && <a href="#request-batch" className="rounded-lg bg-emerald-600 px-4 py-3">Request 10 or 20</a>}
+          {!data.today.pendingUntouched && !data.leadQuota.hasPendingRequest && <a href="#request-batch" className="rounded-lg bg-emerald-600 px-4 py-3">Get Next 10 or 20</a>}
           <Link className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-4 text-blue-950" href="/dialer"><PhoneCall className="size-4"/>Start calling</Link>
           <Link className="rounded-lg border border-blue-400 px-3 py-3" href="/follow-ups">Callbacks ({data.today.pendingFollowUps})</Link>
           <Link className="px-3 py-3 underline underline-offset-4" href="/calls">My call log</Link>
@@ -391,7 +404,7 @@ export default function WorkspacePage() {
                 className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
               >
                 <PlusCircle className="h-3.5 w-3.5 shrink-0" />
-                {data.leadQuota.hasPendingRequest ? "Pending Review" : "Request Fresh Batch"}
+                {data.leadQuota.hasPendingRequest ? "Pending Review" : `Get Next ${requestCount} Students`}
               </button>
             </div>
 

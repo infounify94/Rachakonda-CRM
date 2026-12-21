@@ -7,7 +7,15 @@ export const metadata: Metadata = {
   description:
     "Centralized telecalling CRM for NEET, EAPCET, JEE, and ECET student enquiries, follow-ups, and admissions.",
   manifest: "/manifest.webmanifest",
-  icons: { apple: "/icons/icon-192.png" },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon.png", sizes: "64x64", type: "image/png" },
+    ],
+    shortcut: ["/favicon.ico"],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

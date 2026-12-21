@@ -86,6 +86,7 @@ export default function AssignmentsPage() {
   const eligible = agents.filter(a => a.isActive && (!teamId || a.teamMemberships.some(m => m.team.id === teamId)));
   const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
   const generation = React.useRef(0);
+  const previewRef = React.useRef<HTMLDivElement | null>(null);
   const loadData = useCallback(async () => {
     const current = ++generation.current;
     setSelectedIds([]);
@@ -141,9 +142,12 @@ export default function AssignmentsPage() {
     setSelectedIds(selectedIds.length === leads.length ? [] : leads.map(l => l.id));
   };
 
-  const handleAssign = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeAssign = async (dryRun: boolean) => {
     if (selectedIds.length === 0) return;
+    if (mode === "MANUAL" && !targetAgentId) {
+      setError("Choose a telecaller to assign the selected students to.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setResultMsg(null);
@@ -154,30 +158,127 @@ export default function AssignmentsPage() {
       }>("/api/v1/assignments", {
         method: "POST",
         body: JSON.stringify({
-          dryRun: !preview,
+          dryRun,
           teamId: teamId || undefined,
           pool,
           leadIds: selectedIds,
           mode,
           targetAgentId: mode === "MANUAL" ? targetAgentId : null,
-          reason,
+          reason: reason.trim() || "Daily allocation batch",
         }),
       });
-      if (!preview) {
-        const rows = new Map<string,{id:string;name:string;count:number}>();
-        for(const item of res.assigned) {
-          const row = rows.get(item.agentId) ?? {id:item.agentId,name:item.agentName,count:0};
+      if (dryRun) {
+        const rows = new Map<string, { id: string; name: string; count: number }>();
+        for (const item of res.assigned) {
+          const row = rows.get(item.agentId) ?? { id: item.agentId, name: item.agentName, count: 0 };
           row.count++;
-          rows.set(item.agentId,row);
+          rows.set(item.agentId, row);
         }
-        setPreview({rows:[...rows.values()],skipped:res.skipped.map(item => item.reason)});
+        setPreview({ rows: [...rows.values()], skipped: res.skipped.map((item) => item.reason) });
+        requestAnimationFrame(() => previewRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
         return;
       }
-      setResultMsg(`Assigned ${res.assigned.length} lead(s); skipped ${res.skipped.length}.`);
+      const breakdown = new Map<string, number>();
+      for (const item of res.assigned) {
+        breakdown.set(item.agentName, (breakdown.get(item.agentName) ?? 0) + 1);
+      }
+      const summary = [...breakdown.entries()].map(([n, c]) => `${n}: ${c}`).join(", ");
+      setResultMsg(
+        res.assigned.length > 0
+          ? `Assigned ${res.assigned.length} student(s)${summary ? ` (${summary})` : ""}${res.skipped.length ? `; skipped ${res.skipped.length}.` : "."}`
+          : `No students assigned; skipped ${res.skipped.length}${res.skipped[0] ? ` (${res.skipped[0].reason})` : ""}.`,
+      );
+      setPreview(null);
       setSelectedIds([]);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to assign leads");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAssign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeAssign(false);
+  };
+
+  const assignTargetValue = mode === "MANUAL" ? `agent:${targetAgentId}` : mode;
+  const handleAssignTargetChange = (val: string) => {
+    setPreview(null);
+    if (val.startsWith("agent:")) {
+      setMode("MANUAL");
+      setTargetAgentId(val.slice(6));
+    } else {
+      setMode(val as "ROUND_ROBIN" | "LANGUAGE_BASED" | "WORKLOAD_BASED");
+      setTargetAgentId("");
+    }
+  };
+
+  const handleFlagDelete = async () => {
+    const reasonText = window.prompt(
+      `Reason for marking ${selectedIds.length} student(s) for deletion:`,
+      "Duplicate / invalid / blank row",
+    );
+    if (!reasonText) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
+        method: "POST",
+        body: JSON.stringify({ action: "FLAG_DELETE", leadIds: selectedIds, reason: reasonText }),
+      });
+      setResultMsg(`Flagged ${res.updatedCount} row(s) for Admin deletion review.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not flag rows");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUnflagDelete = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
+        method: "POST",
+        body: JSON.stringify({ action: "UNFLAG_DELETE", leadIds: selectedIds }),
+      });
+      setResultMsg(`Cleared deletion flag on ${res.updatedCount} row(s).`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not clear flags");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePermanentDelete = async () => {
+    if (
+      !window.confirm(
+        `Permanently delete ${selectedIds.length} selected row(s)? Admitted students and rows with receipts are protected.`,
+      )
+    ) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ deletedCount: number; skippedCount?: number }>("/api/v1/leads/bulk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "DELETE",
+          leadIds: selectedIds,
+          reason: "Admin deleted bad/duplicate rows",
+        }),
+      });
+      setResultMsg(
+        `Deleted ${res.deletedCount} row(s)${res.skippedCount ? ` (${res.skippedCount} protected/skipped)` : ""}.`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Delete failed");
     } finally {
       setSubmitting(false);
     }
@@ -208,7 +309,7 @@ export default function AssignmentsPage() {
   const pendingRequests = requests.filter((r) => r.status === "PENDING");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-8">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Assign students (District-wise)</h1>
         <p className="mt-1 text-sm text-slate-600">
@@ -390,8 +491,8 @@ export default function AssignmentsPage() {
           />
         </div>
 
-        {pool==="unassigned" && [10,20].map(n=><button key={n} type="button" disabled={loading || leads.length<n}
-          className="h-9 rounded-lg border border-blue-300 px-3 text-xs font-medium text-blue-700 disabled:opacity-40"
+        {pool==="unassigned" && [10,20,50,100].map(n=><button key={n} type="button" disabled={loading || leads.length<n}
+          className="h-9 rounded-lg border border-blue-300 px-3 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-40"
           onClick={()=>{setPreview(null);setSelectedIds(leads.slice(0,n).map(l=>l.id))}}>Select {n}</button>)}
         <button
           type="button"
@@ -402,12 +503,21 @@ export default function AssignmentsPage() {
         </button>
 
         <button
+          type="button"
+          disabled={loading || submitting || selectedIds.length === 0 || (mode === "MANUAL" && !targetAgentId)}
+          onClick={() => void executeAssign(true)}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          Preview split
+        </button>
+
+        <button
           type="submit"
-          disabled={loading || selectedIds.length === 0 || preview?.rows.length === 0}
+          disabled={loading || submitting || selectedIds.length === 0 || (mode === "MANUAL" && !targetAgentId)}
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
         >
           <GitBranch className="h-3.5 w-3.5" />
-          {preview ? "Confirm assignment" : "Preview split"} ({preview ? selectedIds.length-preview.skipped.length : selectedIds.length})
+          Assign Now ({selectedIds.length})
         </button>
         </fieldset>
         <p className="mt-3 text-xs leading-5 text-slate-500">
@@ -416,7 +526,7 @@ export default function AssignmentsPage() {
            mode === "WORKLOAD_BASED" ? "Give each student to the caller with the fewest open leads." : "Send these students to one caller within their lead limit."}
           {" "}Unassigned students reserved for a team stay within that team.
         </p>
-        {preview && <div role="status" className="mt-4 rounded-xl bg-blue-50 p-4 text-sm text-blue-950">
+        {preview && <div ref={previewRef} role="status" className="mt-4 rounded-xl bg-blue-50 p-4 text-sm text-blue-950">
           <strong>Proposed split · No changes saved</strong>
           <div className="my-2 flex flex-wrap gap-2">{preview.rows.map(r=><span key={r.id} className="rounded-lg bg-white px-3 py-2">{r.name} · <b>{r.count}</b></span>)}</div>
           {!!preview.skipped.length && <p>{preview.skipped.length} skipped. {[...new Set(preview.skipped)].join(" ")}</p>}
@@ -431,20 +541,7 @@ export default function AssignmentsPage() {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={async () => {
-                  const reasonText = window.prompt(`Reason for marking ${selectedIds.length} student(s) for deletion:`, "Duplicate / invalid / blank row");
-                  if (!reasonText) return;
-                  setSubmitting(true); setError(null);
-                  try {
-                    const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
-                      method: "POST",
-                      body: JSON.stringify({ action: "FLAG_DELETE", leadIds: selectedIds, reason: reasonText }),
-                    });
-                    setResultMsg(`Flagged ${res.updatedCount} row(s) for Admin deletion review.`);
-                    await loadData();
-                  } catch (err) { setError(err instanceof ApiError ? err.message : "Could not flag rows"); }
-                  finally { setSubmitting(false); }
-                }}
+                onClick={() => void handleFlagDelete()}
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
               >
                 <Flag className="h-3.5 w-3.5" />
@@ -454,18 +551,7 @@ export default function AssignmentsPage() {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={async () => {
-                  setSubmitting(true); setError(null);
-                  try {
-                    const res = await apiFetch<{ updatedCount: number }>("/api/v1/leads/bulk", {
-                      method: "POST",
-                      body: JSON.stringify({ action: "UNFLAG_DELETE", leadIds: selectedIds }),
-                    });
-                    setResultMsg(`Cleared deletion flag on ${res.updatedCount} row(s).`);
-                    await loadData();
-                  } catch (err) { setError(err instanceof ApiError ? err.message : "Could not clear flags"); }
-                  finally { setSubmitting(false); }
-                }}
+                onClick={() => void handleUnflagDelete()}
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Clear Flag ({selectedIds.length})
@@ -475,19 +561,7 @@ export default function AssignmentsPage() {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={async () => {
-                  if (!window.confirm(`Permanently delete ${selectedIds.length} selected row(s)? Admitted students and rows with receipts are protected.`)) return;
-                  setSubmitting(true); setError(null);
-                  try {
-                    const res = await apiFetch<{ deletedCount: number; skippedCount?: number }>("/api/v1/leads/bulk", {
-                      method: "POST",
-                      body: JSON.stringify({ action: "DELETE", leadIds: selectedIds, reason: "Admin deleted bad/duplicate rows" }),
-                    });
-                    setResultMsg(`Deleted ${res.deletedCount} row(s)${res.skippedCount ? ` (${res.skippedCount} protected/skipped)` : ""}.`);
-                    await loadData();
-                  } catch (err) { setError(err instanceof ApiError ? err.message : "Delete failed"); }
-                  finally { setSubmitting(false); }
-                }}
+                onClick={() => void handlePermanentDelete()}
                 className="inline-flex h-8 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white hover:bg-rose-700"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -561,6 +635,112 @@ export default function AssignmentsPage() {
           </div>
         )}
       </div>
+
+      {/* Sticky Bottom Action Bar (always visible whenever rows are selected) */}
+      {selectedIds.length > 0 && (
+        <div
+          role="region"
+          aria-label="Selected students actions"
+          className="sticky bottom-20 z-40 rounded-2xl border border-slate-700/80 bg-slate-950/95 px-4 py-3 text-white shadow-2xl backdrop-blur-md lg:bottom-4"
+        >
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center rounded-full bg-blue-600 px-3 py-1 text-xs font-bold tabular-nums text-white">
+                {selectedIds.length} selected
+              </span>
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                <span className="hidden sm:inline">Assign to</span>
+                <select
+                  aria-label="Assign selected students to"
+                  disabled={submitting}
+                  value={assignTargetValue}
+                  onChange={(e) => handleAssignTargetChange(e.target.value)}
+                  className="h-9 max-w-[230px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 text-xs font-semibold text-white focus:border-blue-400 focus:outline-none"
+                >
+                  <optgroup label="Auto-distribute">
+                    <option value="ROUND_ROBIN">Round Robin (Active Team)</option>
+                    <option value="LANGUAGE_BASED">Preferred Language Match</option>
+                    <option value="WORKLOAD_BASED">Lowest Active Workload</option>
+                  </optgroup>
+                  {eligible.length > 0 && (
+                    <optgroup label="Specific Telecaller">
+                      {eligible.map((a) => (
+                        <option key={a.id} value={`agent:${a.id}`}>
+                          {a.name} ({a._count.assignedLeads}/{a.maxActiveLeads})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={submitting || (mode === "MANUAL" && !targetAgentId)}
+                onClick={() => void executeAssign(true)}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
+              >
+                Preview Split
+              </button>
+              <button
+                type="button"
+                disabled={submitting || (mode === "MANUAL" && !targetAgentId)}
+                onClick={() => void executeAssign(false)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white shadow-sm hover:bg-blue-500 disabled:opacity-50"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                {submitting ? "Assigning..." : `Assign Now (${selectedIds.length})`}
+              </button>
+              {!flaggedOnly ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleFlagDelete()}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <Flag className="h-3.5 w-3.5" />
+                  Mark Delete
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleUnflagDelete()}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  Clear Flag
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handlePermanentDelete()}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setPreview(null);
+                  setSelectedIds([]);
+                }}
+                aria-label="Clear selection"
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
