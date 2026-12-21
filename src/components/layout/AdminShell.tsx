@@ -213,16 +213,34 @@ function AdminShellInner({
           )}
         </div>
 
-        <nav aria-label="Main" className="flex-1 space-y-1.5 overflow-y-auto px-3 py-6">
+        <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
           {!compact && <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[.16em] text-slate-400">Workspace</p>}
           {navGroups.map(group => {
             const {href, icon: Icon} = group.items[0];
             const active = group === activeGroup;
-            return <Link key={href} href={href} onClick={() => setMobileOpen(false)}
-              title={group.title} aria-label={group.title} aria-current={active ? "location" : undefined}
-              className={`flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${active ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
-              <Icon className="size-[18px] shrink-0" />{!compact && group.title}
-            </Link>;
+            return (
+              <div key={group.title} className="space-y-0.5">
+                <Link href={href} onClick={() => setMobileOpen(false)}
+                  title={group.title} aria-label={group.title} aria-current={active ? "location" : undefined}
+                  className={`flex h-10 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${active ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
+                  <Icon className="size-[18px] shrink-0" />{!compact && group.title}
+                </Link>
+                {!compact && group.items.length > 1 && (
+                  <div className="ml-6 space-y-0.5 border-l border-slate-800 pl-3 pb-1">
+                    {group.items.map(sub => {
+                      const subActive = pathname === sub.href || pathname.startsWith(sub.href + "/");
+                      return (
+                        <Link key={sub.href} href={sub.href} onClick={() => setMobileOpen(false)}
+                          aria-current={subActive ? "page" : undefined}
+                          className={`block rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${subActive ? "bg-slate-800 text-white" : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"}`}>
+                          {sub.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
           })}
         </nav>
 

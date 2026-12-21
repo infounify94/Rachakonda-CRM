@@ -12,6 +12,14 @@ import { writeAuditLog } from "@/server/modules/audit";
 
 const resetRequestSchema = z.object({
   mode: z.enum(["temporary_password", "one_time_token"]).default("temporary_password"),
+  customPassword: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .refine((v) => Buffer.byteLength(v) <= 72, "Password must be 72 bytes or fewer")
+    .regex(/[A-Z]/, "Include at least one uppercase letter")
+    .regex(/[a-z]/, "Include at least one lowercase letter")
+    .regex(/[0-9!@#$%^&*]/, "Include at least one digit or symbol")
+    .optional(),
 });
 
 export async function POST(
@@ -35,7 +43,13 @@ export async function POST(
 
   const body = await request.json().catch(() => ({}));
   const parsed = resetRequestSchema.safeParse(body);
-  const mode = parsed.success ? parsed.data.mode : "temporary_password";
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid password format" },
+      { status: 400 },
+    );
+  }
+  const mode = parsed.data.mode;
 
   if (mode === "one_time_token") {
     const rawToken = generateOpaqueToken(24);
@@ -74,7 +88,7 @@ export async function POST(
     });
   }
 
-  const tempPassword = generateTemporaryPassword();
+  const tempPassword = parsed.data.customPassword || generateTemporaryPassword();
   const passwordHash = await hashPassword(tempPassword);
 
   await prisma.$transaction(async (tx) => {

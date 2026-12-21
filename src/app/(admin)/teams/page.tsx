@@ -2,14 +2,14 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import type { UserRole } from "@prisma/client";
-import { KeyRound, ShieldOff, UserPlus } from "lucide-react";
+import { Check, Copy, KeyRound, ShieldOff, UserPlus, X } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 interface StaffUser {
-  reportingToId:string|null;
+  reportingToId: string | null;
   id: string;
   name: string;
   email: string;
@@ -20,7 +20,7 @@ interface StaffUser {
   mustChangePassword?: boolean;
   maxActiveLeads: number;
   preferredLanguages: string[];
-  teamMemberships: { team: { id: string; name: string; leadUserId?:string } }[];
+  teamMemberships: { team: { id: string; name: string; leadUserId?: string } }[];
   _count: { assignedLeads: number; sessions: number };
 }
 
@@ -28,28 +28,47 @@ interface TeamRow {
   id: string;
   name: string;
   description: string | null;
-  leadUser: { name: string } | null;
+  leadUser: { id: string; name: string } | null;
   members: { user: { id: string; name: string } }[];
 }
 
+interface IssuedCredential {
+  title: string;
+  name?: string;
+  role?: string;
+  email: string;
+  username?: string;
+  temporaryPassword: string;
+}
+
 export default function TeamsPage() {
-  const [teamName,setTeamName] = useState("");
-  const [leadUserId,setLeadUserId] = useState("");
-  const [savingTeam,setSavingTeam] = useState(false);
+  const [teamName, setTeamName] = useState("");
+  const [leadUserId, setLeadUserId] = useState("");
+  const [savingTeam, setSavingTeam] = useState(false);
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [credentialBanner, setCredentialBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [issuedCred, setIssuedCred] = useState<IssuedCredential | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const [resetTarget, setResetTarget] = useState<StaffUser | null>(null);
+  const [customResetPassword, setCustomResetPassword] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   const [showCreateUser, setShowCreateUser] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [newUser, setNewUser] = useState({
     name: "",
-    email: "", username: "",
+    email: "",
+    username: "",
     phone: "",
     role: "TELECALLER",
-    teamId: "", reportingToId:"",
+    teamId: "",
+    reportingToId: "",
     maxActiveLeads: "100",
+    temporaryPassword: "",
   });
 
   const loadData = useCallback(async () => {
@@ -73,13 +92,24 @@ export default function TeamsPage() {
     loadData();
   }, [loadData]);
 
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(key);
+      setTimeout(() => setCopiedField(null), 2000);
+    } catch {
+      setError("Could not copy automatically. Please select and copy the password manually.");
+    }
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setCredentialBanner(null);
+    setStatusBanner(null);
+    setCreating(true);
     try {
       const res = await apiFetch<{
-        user: { email: string };
+        user: { name: string; email: string; role: UserRole };
         temporaryPassword: string;
       }>("/api/v1/users", {
         method: "POST",
@@ -89,44 +119,72 @@ export default function TeamsPage() {
           username: newUser.username.trim() || undefined,
           phone: newUser.phone || null,
           role: newUser.role,
-          teamId: newUser.teamId || null, reportingToId:newUser.reportingToId||null,
+          teamId: newUser.teamId || null,
+          reportingToId: newUser.reportingToId || null,
           maxActiveLeads: Number(newUser.maxActiveLeads || 100),
+          temporaryPassword: newUser.temporaryPassword.trim() || undefined,
         }),
       });
-      setCredentialBanner(
-        `Created ${res.user.email} — Temporary Password (share once securely): ${res.temporaryPassword}`,
-      );
+      setIssuedCred({
+        title: "Staff Account Created",
+        name: res.user.name,
+        role: ROLE_LABELS[res.user.role],
+        email: res.user.email,
+        username: newUser.username.trim() || undefined,
+        temporaryPassword: res.temporaryPassword,
+      });
       setShowCreateUser(false);
       setNewUser({
         name: "",
-        email: "", username: "",
+        email: "",
+        username: "",
         phone: "",
         role: "TELECALLER",
-        teamId: "", reportingToId:"",
+        teamId: "",
+        reportingToId: "",
         maxActiveLeads: "100",
+        temporaryPassword: "",
       });
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create staff account");
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleResetPassword = async (userId: string, email: string) => {
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
     setError(null);
+    setResetting(true);
     try {
+      const custom = customResetPassword.trim();
       const res = await apiFetch<{ temporaryPassword: string }>(
-        `/api/v1/users/${userId}/reset-password`,
+        `/api/v1/users/${resetTarget.id}/reset-password`,
         {
           method: "POST",
-          body: JSON.stringify({ mode: "temporary_password" }),
+          body: JSON.stringify({
+            mode: "temporary_password",
+            ...(custom ? { customPassword: custom } : {}),
+          }),
         },
       );
-      setCredentialBanner(
-        `Password reset for ${email} (active sessions revoked) — New Temporary Password: ${res.temporaryPassword}`,
-      );
+      setIssuedCred({
+        title: "Password Set / Reset",
+        name: resetTarget.name,
+        role: ROLE_LABELS[resetTarget.role],
+        email: resetTarget.email,
+        username: resetTarget.username,
+        temporaryPassword: res.temporaryPassword,
+      });
+      setResetTarget(null);
+      setCustomResetPassword("");
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Reset failed");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -137,22 +195,63 @@ export default function TeamsPage() {
         `/api/v1/users/${userId}/revoke-sessions`,
         { method: "POST" },
       );
-      setCredentialBanner(`Revoked ${res.revokedCount} active web/Android session(s) for ${email}.`);
+      setStatusBanner(`Revoked ${res.revokedCount} active web/Android session(s) for ${email}.`);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Revoke failed");
     }
   };
 
-  const managerOptions=(role:string)=>users.filter(u=>u.isActive && u.role===(role==="TELECALLER"?"SUPERVISOR":"ADMIN"))
-    .map(u=><option key={u.id} value={u.id}>{u.name}</option>);
-  async function changeManager(userId:string,reportingToId:string){
-    try{
-      await apiFetch("/api/v1/users",{method:"PATCH",body:JSON.stringify({userId,reportingToId:reportingToId||null})});
+  const managerOptions = (role: string) =>
+    users
+      .filter((u) => u.isActive && u.role === (role === "TELECALLER" ? "SUPERVISOR" : "ADMIN"))
+      .map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.name}
+        </option>
+      ));
+
+  async function changeManager(userId: string, reportingToId: string) {
+    setError(null);
+    try {
+      await apiFetch("/api/v1/users", {
+        method: "PATCH",
+        body: JSON.stringify({ userId, reportingToId: reportingToId || null }),
+      });
       await loadData();
-    }catch(e){setError((e as Error).message)}
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
+
+  async function changeUserTeam(userId: string, teamId: string) {
+    setError(null);
+    try {
+      await apiFetch("/api/v1/users", {
+        method: "PATCH",
+        body: JSON.stringify({ userId, teamId: teamId || null }),
+      });
+      await loadData();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function changeTeamLead(teamId: string, nextLeadId: string) {
+    setError(null);
+    try {
+      await apiFetch("/api/v1/teams", {
+        method: "PATCH",
+        body: JSON.stringify({ teamId, leadUserId: nextLeadId || null }),
+      });
+      await loadData();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   const handleToggleActive = async (user: StaffUser) => {
+    setError(null);
     try {
       await apiFetch("/api/v1/users", {
         method: "PATCH",
@@ -164,13 +263,16 @@ export default function TeamsPage() {
     }
   };
 
+  const loginUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/login` : "https://crm.rachakondasolutions.com/login";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Teams, Staff & Access Control</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Admin-managed accounts only (no public sign-up). Supports temporary passwords, forced rotation, and instant device/session revocation.
+            Admin-managed accounts only (no public sign-up). Set a custom temporary password or auto-generate one, with forced rotation on first login.
           </p>
         </div>
 
@@ -186,9 +288,9 @@ export default function TeamsPage() {
 
       {error && <ErrorNotice message={error} onRetry={loadData} />}
 
-      {credentialBanner && (
-        <div className="mono-code rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs font-medium text-amber-950">
-          {credentialBanner}
+      {statusBanner && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-950">
+          {statusBanner}
         </div>
       )}
 
@@ -203,6 +305,7 @@ export default function TeamsPage() {
                 <tr>
                   <th className="px-4 py-3">Staff Member</th>
                   <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Team</th>
                   <th className="px-4 py-3">Reporting To</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Assigned Leads</th>
@@ -216,17 +319,48 @@ export default function TeamsPage() {
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">{u.name}</div>
                       <div className="text-slate-500">{u.email}</div>
-                      {u.username && <div>Username · {u.username}</div>}
+                      {u.username && <div className="text-[11px] text-slate-600">Username · {u.username}</div>}
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone="info">{ROLE_LABELS[u.role]}</Badge>
                     </td>
-                    <td className="px-4">
-                      {["TELECALLER","SUPERVISOR"].includes(u.role)?<select className="h-9 rounded-lg border px-2" aria-label={"Reporting To for "+u.name}
-                        value={u.reportingToId||""} onChange={e=>changeManager(u.id,e.target.value)}>
-                        <option value="">{u.role==="TELECALLER"?users.find(m=>m.id===u.teamMemberships[0]?.team.leadUserId)?.name??"No team lead":"Choose admin manager"}</option>
-                        {managerOptions(u.role)}
-                      </select>:"—"}
+                    <td className="px-4 py-3">
+                      {u.role === "SUPER_ADMIN" ? (
+                        "—"
+                      ) : (
+                        <select
+                          aria-label={"Team for " + u.name}
+                          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                          value={u.teamMemberships[0]?.team.id || ""}
+                          onChange={(e) => changeUserTeam(u.id, e.target.value)}
+                        >
+                          <option value="">No team</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {["TELECALLER", "SUPERVISOR"].includes(u.role) ? (
+                        <select
+                          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                          aria-label={"Reporting To for " + u.name}
+                          value={u.reportingToId || ""}
+                          onChange={(e) => changeManager(u.id, e.target.value)}
+                        >
+                          <option value="">
+                            {u.role === "TELECALLER"
+                              ? users.find((m) => m.id === u.teamMemberships[0]?.team.leadUserId)?.name ?? "No team lead"
+                              : "Choose admin manager"}
+                          </option>
+                          {managerOptions(u.role)}
+                        </select>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -244,11 +378,15 @@ export default function TeamsPage() {
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleResetPassword(u.id, u.email)}
+                          onClick={() => {
+                            setResetTarget(u);
+                            setCustomResetPassword("");
+                            setError(null);
+                          }}
                           className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                         >
                           <KeyRound className="h-3 w-3" />
-                          Reset Pwd
+                          Set / Reset Pwd
                         </button>
                         <button
                           type="button"
@@ -278,49 +416,111 @@ export default function TeamsPage() {
       {/* Teams Summary */}
       <div className="rounded-xl border border-[var(--border-default)] bg-white p-5">
         <h2 className="mb-3 text-sm font-semibold text-slate-900">Teams</h2>
-        <p className="mb-3 text-xs text-slate-600">Choose a supervisor to lead the team. Select this team when creating telecaller accounts and importing students.</p>
-        <form className="mb-4 flex flex-wrap gap-2 text-sm" onSubmit={async e=>{
-          e.preventDefault();
-          setSavingTeam(true);
-          setError(null);
-          try {
-            await apiFetch("/api/v1/teams",{method:"POST",body:JSON.stringify({name:teamName.trim(),leadUserId:leadUserId || null})});
-            setTeamName("");
-            setLeadUserId("");
-            await loadData();
-          } catch(err) {
-            setError(err instanceof ApiError ? err.message : "Could not create team");
-          } finally {setSavingTeam(false)}
-        }}>
-          <input required minLength={2} maxLength={100} className="h-10 rounded-lg border px-3" aria-label="New team name" placeholder="New team name" value={teamName} onChange={e=>setTeamName(e.target.value)} />
-          <select aria-label="Team lead" className="h-10 max-w-full rounded-lg border px-3" value={leadUserId} onChange={e=>setLeadUserId(e.target.value)}>
+        <p className="mb-3 text-xs text-slate-600">
+          Choose a supervisor to lead each team. Select the team when creating telecaller accounts and importing students.
+        </p>
+        <form
+          className="mb-4 flex flex-wrap gap-2 text-sm"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSavingTeam(true);
+            setError(null);
+            try {
+              await apiFetch("/api/v1/teams", {
+                method: "POST",
+                body: JSON.stringify({ name: teamName.trim(), leadUserId: leadUserId || null }),
+              });
+              setTeamName("");
+              setLeadUserId("");
+              await loadData();
+            } catch (err) {
+              setError(err instanceof ApiError ? err.message : "Could not create team");
+            } finally {
+              setSavingTeam(false);
+            }
+          }}
+        >
+          <input
+            required
+            minLength={2}
+            maxLength={100}
+            className="h-10 rounded-lg border border-slate-300 px-3"
+            aria-label="New team name"
+            placeholder="New team name"
+            value={teamName}
+            onChange={(e) => setTeamName(e.target.value)}
+          />
+          <select
+            aria-label="Team lead"
+            className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3"
+            value={leadUserId}
+            onChange={(e) => setLeadUserId(e.target.value)}
+          >
             <option value="">No designated lead</option>
-            {users.filter(u=>u.isActive && u.role==="SUPERVISOR").map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+            {users
+              .filter((u) => u.isActive && u.role === "SUPERVISOR")
+              .map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
           </select>
-          <button type="submit" disabled={savingTeam || teamName.trim().length<2} className="rounded-lg bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-50">Create team</button>
+          <button
+            type="submit"
+            disabled={savingTeam || teamName.trim().length < 2}
+            className="rounded-lg bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-50"
+          >
+            Create team
+          </button>
         </form>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {teams.map((t) => (
-            <div key={t.id} className="rounded-lg border border-slate-200 p-4">
-              <div className="font-semibold text-slate-900">{t.name}</div>
-              <div className="mt-0.5 text-xs text-slate-500">{t.description ?? "—"}</div>
-              <div className="mt-2 text-xs text-slate-700">
-                Lead: {t.leadUser?.name ?? "—"} • Members: {t.members.length}
+            <div key={t.id} className="rounded-lg border border-slate-200 p-4 space-y-2">
+              <div>
+                <div className="font-semibold text-slate-900">{t.name}</div>
+                <div className="mt-0.5 text-xs text-slate-500">{t.description ?? "—"}</div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                <span>Members: {t.members.length}</span>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-slate-500">Lead:</span>
+                  <select
+                    aria-label={"Team lead for " + t.name}
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    value={t.leadUser?.id || ""}
+                    onChange={(e) => changeTeamLead(t.id, e.target.value)}
+                  >
+                    <option value="">No designated lead</option>
+                    {users
+                      .filter((u) => u.isActive && u.role === "SUPERVISOR")
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
               </div>
             </div>
           ))}
         </div>
       </div>
 
+      {/* Create Staff Modal */}
       {showCreateUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
           <form
             onSubmit={handleCreateUser}
-            className="w-full max-w-md space-y-3.5 rounded-xl bg-white p-6 shadow-xl"
+            className="w-full max-w-md space-y-3 rounded-xl bg-white p-6 shadow-xl"
           >
-            <h2 className="text-base font-semibold text-slate-900">Create Staff Account</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Create Staff Account</h2>
+              <button type="button" onClick={() => setShowCreateUser(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             <p className="text-xs text-slate-500">
-              A strong temporary password will be generated once and forced to rotate on first login.
+              Enter a temporary password below or leave blank to auto-generate one. Staff must change it on first login.
             </p>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Full Name *</label>
@@ -343,17 +543,33 @@ export default function TeamsPage() {
             </div>
             <label className="block text-xs font-medium text-slate-700">
               Username (optional)
-              <input value={newUser.username} autoComplete="off" placeholder="e.g. caller01"
-                minLength={3} maxLength={40} onChange={e => setNewUser({ ...newUser, username: e.target.value })}
-                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs" />
-              <span className="mt-1 block font-normal">Sign in with email or username and password. No Google account needed.</span>
+              <input
+                value={newUser.username}
+                autoComplete="off"
+                placeholder="e.g. caller01"
+                minLength={3}
+                maxLength={40}
+                onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs"
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Temporary Password (optional)
+              <input
+                type="text"
+                autoComplete="new-password"
+                placeholder="Leave blank to auto-generate (min 8: A-Z, a-z, 0-9/symbol)"
+                value={newUser.temporaryPassword}
+                onChange={(e) => setNewUser({ ...newUser, temporaryPassword: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs"
+              />
             </label>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Role</label>
                 <select
                   value={newUser.role}
-                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value,reportingToId:"" })}
+                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value, reportingToId: "" })}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
                 >
                   <option value="TELECALLER">Telecaller</option>
@@ -375,11 +591,21 @@ export default function TeamsPage() {
               </div>
             </div>
             <div>
-              {["TELECALLER","SUPERVISOR"].includes(newUser.role)&&<label className="mb-3 block text-xs">Reporting To
-                <select className="mt-1 h-10 w-full rounded-lg border px-2" value={newUser.reportingToId}
-                  onChange={e=>setNewUser({...newUser,reportingToId:e.target.value})}>
-                  <option value="">{newUser.role==="TELECALLER"?"Use team lead":"Choose admin manager"}</option>{managerOptions(newUser.role)}
-                </select></label>}
+              {["TELECALLER", "SUPERVISOR"].includes(newUser.role) && (
+                <label className="mb-2 block text-xs font-medium text-slate-700">
+                  Reporting To
+                  <select
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-normal"
+                    value={newUser.reportingToId}
+                    onChange={(e) => setNewUser({ ...newUser, reportingToId: e.target.value })}
+                  >
+                    <option value="">
+                      {newUser.role === "TELECALLER" ? "Use team lead" : "Choose admin manager"}
+                    </option>
+                    {managerOptions(newUser.role)}
+                  </select>
+                </label>
+              )}
               <label className="mb-1 block text-xs font-medium text-slate-700">Team</label>
               <select
                 value={newUser.teamId}
@@ -404,12 +630,138 @@ export default function TeamsPage() {
               </button>
               <button
                 type="submit"
-                className="h-9 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-medium text-white"
+                disabled={creating}
+                className="h-9 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-medium text-white disabled:opacity-50"
               >
-                Create & Issue Password
+                {creating ? "Creating..." : "Create & Issue Password"}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Set / Reset Password Modal */}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <form
+            onSubmit={handleConfirmResetPassword}
+            className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Set / Reset Password</h2>
+              <button type="button" onClick={() => setResetTarget(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Resetting password for <strong>{resetTarget.name}</strong> ({resetTarget.email}). All active sessions will be revoked and they must set their own password on next login.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Custom Temporary Password (optional)
+              </label>
+              <input
+                type="text"
+                autoComplete="new-password"
+                value={customResetPassword}
+                onChange={(e) => setCustomResetPassword(e.target.value)}
+                placeholder="Leave blank to auto-generate (min 8: A-Z, a-z, 0-9/symbol)"
+                className="h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="h-9 rounded-lg border border-slate-300 px-3.5 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resetting}
+                className="h-9 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {resetting ? "Saving..." : customResetPassword.trim() ? "Set Password" : "Generate Temp Password"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Issued Credential Modal with Copy Buttons */}
+      {issuedCred && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-amber-300 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">{issuedCred.title}</h2>
+                <p className="mt-0.5 text-xs text-amber-800">
+                  Copy and share securely now — this password will not be shown again.
+                </p>
+              </div>
+              <button type="button" onClick={() => setIssuedCred(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-slate-900">
+              {issuedCred.name && (
+                <div>
+                  <span className="text-slate-600">Name: </span>
+                  <strong>{issuedCred.name}</strong> {issuedCred.role ? `(${issuedCred.role})` : ""}
+                </div>
+              )}
+              <div>
+                <span className="text-slate-600">Email: </span>
+                <span className="font-mono font-semibold">{issuedCred.email}</span>
+              </div>
+              {issuedCred.username && (
+                <div>
+                  <span className="text-slate-600">Username: </span>
+                  <span className="font-mono font-semibold">{issuedCred.username}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-300 bg-white px-3 py-2">
+                <span className="font-mono text-sm font-bold text-slate-950 select-all">
+                  {issuedCred.temporaryPassword}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText("pwd", issuedCred.temporaryPassword)}
+                  className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                >
+                  {copiedField === "pwd" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedField === "pwd" ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  copyText(
+                    "all",
+                    `Rachakonda CRM Login\nURL: ${loginUrl}\nEmail: ${issuedCred.email}${
+                      issuedCred.username ? `\nUsername: ${issuedCred.username}` : ""
+                    }\nTemporary Password: ${issuedCred.temporaryPassword}\n(You will be asked to set your own password on first login.)`,
+                  )
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              >
+                {copiedField === "all" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedField === "all" ? "Login Details Copied" : "Copy Full Login Details"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedCred(null)}
+                className="h-9 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-medium text-white"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

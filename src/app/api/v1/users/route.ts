@@ -27,7 +27,14 @@ const createUserSchema = z.object({
   reportingToId:z.string().uuid().nullable().optional(),
   maxActiveLeads: z.number().int().min(0).max(5000).default(100),
   preferredLanguages: z.array(z.string().min(2)).default(["Telugu", "English"]),
-  temporaryPassword: z.string().min(8).optional(),
+  temporaryPassword: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .refine((v) => Buffer.byteLength(v) <= 72, "Password must be 72 bytes or fewer")
+    .regex(/[A-Z]/, "Include at least one uppercase letter")
+    .regex(/[a-z]/, "Include at least one lowercase letter")
+    .regex(/[0-9!@#$%^&*]/, "Include at least one digit or symbol")
+    .optional(),
 });
 
 const patchUserSchema = z.object({
@@ -44,6 +51,7 @@ const patchUserSchema = z.object({
       "AUDITOR",
     ])
     .optional(),
+  teamId: z.string().uuid().nullable().optional(),
   reportingToId:z.string().uuid().nullable().optional(),
   maxActiveLeads: z.number().int().min(0).max(5000).optional(),
 });
@@ -239,6 +247,12 @@ export async function PATCH(request: Request) {
     );
   }
 
+  if (parsed.data.teamId) {
+    const teamExists = await prisma.team.findUnique({ where: { id: parsed.data.teamId }, select: { id: true } });
+    if (!teamExists) {
+      return NextResponse.json({ error: "INVALID_TEAM", message: "Selected team does not exist." }, { status: 400 });
+    }
+  }
   if(parsed.data.reportingToId===parsed.data.userId ||
     !await validManager(parsed.data.role??targetUser.role,parsed.data.reportingToId))return invalidManager();
   const updated = await prisma.$transaction(async (tx) => {
@@ -262,6 +276,15 @@ export async function PATCH(request: Request) {
         maxActiveLeads: true,
       },
     });
+
+    if (parsed.data.teamId !== undefined) {
+      await tx.teamMember.deleteMany({ where: { userId: user.id } });
+      if (parsed.data.teamId) {
+        await tx.teamMember.create({
+          data: { teamId: parsed.data.teamId, userId: user.id },
+        });
+      }
+    }
 
     if (parsed.data.isActive === false) {
       await tx.userSession.updateMany({
