@@ -4,6 +4,13 @@ import { adminConfig, adminCookie, singleMode, trustedWrite, verifyAdmin } from 
 export async function middleware(request: NextRequest) {
   if (process.env.CRM_AUTH_MODE === "staff" && process.env.CRM_ORIGIN) {
     const path = request.nextUrl.pathname;
+    // Allow server-to-server public enquiry intake authenticated via x-public-api-key
+    if (path === "/api/v1/public/enquiries" && request.method === "POST" && request.headers.has("x-public-api-key")) {
+      const response = NextResponse.next();
+      response.headers.set("Cache-Control", "private, no-store");
+      response.headers.set("X-Robots-Tag", "noindex, nofollow");
+      return response;
+    }
     if (path.startsWith("/api/v1/public/") || path.startsWith("/api/v1/webhooks/") || path === "/enquiry")
       return new NextResponse(null, { status: 404 });
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method) &&
