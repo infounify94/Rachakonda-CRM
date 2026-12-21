@@ -1,0 +1,810 @@
+"use client";
+import {AdmissionLink} from "@/components/AdmissionLink";
+
+import { useManualTiming } from "@/components/ui/ManualTiming";
+import { MobileCall } from "@/components/ui/MobileCall";
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import type {
+  ConnectivityDisposition,
+  InterestDisposition,
+  WhoSpoke,
+} from "@prisma/client";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CalendarClock,
+  ChevronDown,
+  ChevronUp,
+  MessageCircle,
+  RefreshCw,
+  SkipForward,
+  Sparkles,
+} from "lucide-react";
+import { apiFetch, ApiError } from "@/lib/client-api";
+import {
+  CONNECTIVITY_DISPOSITIONS,
+  INTEREST_DISPOSITIONS,
+  OBJECTION_TAG_OPTIONS,
+  pluralize,
+  WHO_SPOKE_OPTIONS,
+} from "@/lib/crm-constants";
+import { formatIstDateTimeLocal } from "@/lib/date-ist";
+import { useUi } from "@/components/providers/UiProvider";
+import { Badge } from "@/components/ui/Badge";
+import { EmptyState, ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
+
+interface QueueLead {
+  latestInterest?:string|null;
+  id: string;
+  leadCode: string;
+  studentName: string;
+  guardianName: string | null;
+  primaryPhoneE164: string | null;
+  primaryPhoneDisplay: string;
+  guardianPhoneDisplay: string;
+  guardianPhoneE164: string | null;
+  city: string | null;
+  district?: string | null;
+  coachingType?: string;
+  preferredLanguage: string;
+  stage: string;
+  leadScore: number;
+  totalCallAttempts: number;
+  isDnc: boolean;
+  allowWhatsapp: boolean;
+  nextFollowUpAt: string | null;
+  course: { code: string; name: string } | null;
+}
+
+interface LeadHistoryItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  timestamp: string;
+  actorName: string;
+}
+
+type QueueFilter = "untouched" | "all_active";
+
+function getCallScript(
+  lead: QueueLead,
+  lang: "en" | "te",
+): { opener: string; discovery: string[]; close: string } {
+  const course = lead.course?.code ?? "EAPCET / NEET / POLYCET";
+  const place = lead.district ?? lead.city ?? "Hyderabad / Telangana";
+  if (lang === "te") {
+    return {
+      opener: `నమస్కారం! రాచకొండ సొల్యూషన్స్ అడ్మిషన్స్ డెస్క్ నుండి మాట్లాడుతున్నాము. ${lead.studentName} గారు ${course} కోచింగ్ కోసం ఎంక్వైరీ చేశారు కదా. నేను విద్యార్థి లేదా తల్లిదండ్రులతో మాట్లాడుతున్నానా?`,
+      discovery: [
+        `లక్ష్య పరీక్ష సంవత్సరం & బ్యాచ్ (ఆన్‌లైన్ / ఆఫ్‌లైన్) నిర్ధారించండి.`,
+        `ప్రస్తుత తరగతి (SSC / Inter) మరియు ఊరు (${place}) అడగండి.`,
+        `ఫ్రీ కోచింగ్ అర్హత మరియు ₹2,500 రిజిస్ట్రేషన్ వివరాలు తెలియజేయండి.`,
+      ],
+      close: `ఇన్‌స్టిట్యూట్ విజిట్ / ఫ్రీ కౌన్సెలింగ్ స్లాట్ బుక్ చేసి, WhatsApp‌లో వివరాలు పంపడానికి అనుమతి తీసుకోండి.`,
+    };
+  }
+  return {
+    opener: `Namaskaram! Speaking from Rachakonda Admissions Desk regarding ${lead.studentName}'s ${course} coaching enquiry. Am I speaking with ${lead.studentName} or parent/guardian?`,
+    discovery: [
+      `Confirm target exam year and preferred batch (Online / Offline / Hybrid).`,
+      `Ask current academic class/inter score & preferred location (${place}).`,
+      `Check if parent/guardian needs a counselling call or Free vs Paid coaching details.`,
+    ],
+    close: `Offer a free 15-minute academic counselling / institute visit slot and confirm WhatsApp permission.`,
+  };
+}
+
+const TE_OBJECTIONS: Record<string, string> = {
+  FEES_2500: "₹2,500 ఫీజు ఎందుకు?",
+  COURSE_TIMINGS: "బ్యాచ్ సమయాలు",
+  RANK_ELIGIBILITY: "ర్యాంక్ / అర్హత",
+  HOSTEL_DISTANCE: "హాస్టల్ / దూరం",
+  PARENT_DISCUSSION: "తల్లిదండ్రుల చర్చ",
+  NEEDS_DEMO: "డెమో క్లాస్ కావాలి",
+  JOINED_OTHER: "వేరే చోట చేరారు",
+  OTHER: "ఇతర కారణం",
+};
+
+export default function PowerDialerPage() {
+  const { showToast } = useUi();
+  const [filterMode, setFilterMode] = useState<QueueFilter>("all_active");
+  const [queue, setQueue] = useState<QueueLead[]>([]);
+  const [index, setIndex] = useState(0);
+  const [history, setHistory] = useState<LeadHistoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const [lang, setLang] = useState<"en" | "te">("en");
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("rc_dialer_lang");
+    if (saved === "te" || saved === "en") setLang(saved);
+  }, []);
+
+  const toggleLang = (next: "en" | "te") => {
+    setLang(next);
+    window.localStorage.setItem("rc_dialer_lang", next);
+  };
+
+  const router = useRouter();
+  const timing = useManualTiming();
+  const attemptKey = React.useRef<string | null>(null);
+  const [dialTarget, setDialTarget] = useState<"PRIMARY" | "GUARDIAN">("PRIMARY");
+  const [missed, setMissed] = useState(false);
+
+  // Disposition form
+  const [connectivity, setConnectivity] = useState<ConnectivityDisposition | "">("");
+  const [interest, setInterest] = useState<InterestDisposition | "">("");
+  const [whoSpoke, setWhoSpoke] = useState<WhoSpoke>("STUDENT");
+  const [objectionTags, setObjectionTags] = useState<string[]>([]);
+  const [notes, setNotes] = useState("");
+  const [followUpDueAt, setFollowUpDueAt] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadQueue = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ items: QueueLead[] }>(`/api/v1/leads?queue=${filterMode}&pageSize=50`);
+      setQueue(res.items);
+      resetCallState();
+      setIndex(0);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load calling queue");
+    } finally {
+      setLoading(false);
+    }
+  }, [filterMode]);
+
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
+
+  const currentLead = queue[index] ?? null;
+
+  useEffect(() => {
+    if (!currentLead) {
+      setHistory([]);
+      return;
+    }
+    let active = true;
+    setHistory([]);
+    apiFetch<{ timeline: LeadHistoryItem[] }>(`/api/v1/leads/${currentLead.id}`)
+      .then((res) => { if (active) setHistory(res.timeline.slice(0, 6)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentLead]);
+
+  function resetCallState() {
+    timing.reset();
+    setConnectivity("");
+    setInterest("");
+    setWhoSpoke("STUDENT");
+    setDialTarget("PRIMARY");
+    attemptKey.current = null;
+    setMissed(false);
+    setObjectionTags([]);
+    setNotes("");
+    setFollowUpDueAt("");
+  }
+
+  const setQuickFollowUp = (preset: "1h" | "6h" | "evening" | "tomorrow_am" | "2d") => {
+    const now = new Date();
+    let target = new Date(now.getTime() + 3600_000);
+    if (preset === "6h") {
+      target = new Date(now.getTime() + 6 * 3600_000);
+    } else if (preset === "evening") {
+      const istStr = formatIstDateTimeLocal(now).slice(0, 10);
+      target = new Date(`${istStr}T18:00:00+05:30`);
+      if (target.getTime() <= now.getTime()) {
+        target = new Date(target.getTime() + 86_400_000);
+      }
+    } else if (preset === "tomorrow_am") {
+      const tomorrow = new Date(now.getTime() + 86_400_000);
+      const istStr = formatIstDateTimeLocal(tomorrow).slice(0, 10);
+      target = new Date(`${istStr}T10:00:00+05:30`);
+    } else if (preset === "2d") {
+      const plus2 = new Date(now.getTime() + 2 * 86_400_000);
+      const istStr = formatIstDateTimeLocal(plus2).slice(0, 10);
+      target = new Date(`${istStr}T11:00:00+05:30`);
+    }
+    setFollowUpDueAt(formatIstDateTimeLocal(target));
+  };
+
+  const handleSaveAndNext = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const openStudent = (e?.nativeEvent as SubmitEvent | undefined)?.submitter?.getAttribute("value") === "student";
+    if (!currentLead || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const isConn = connectivity === "CONNECTED";
+      if (!connectivity || (isConn && !interest)) throw new Error("Select a result");
+      attemptKey.current ??= crypto.randomUUID();
+      await apiFetch(`/api/v1/leads/${currentLead.id}/calls`, {
+        method: "POST",
+        headers: { "Idempotency-Key": attemptKey.current },
+        body: JSON.stringify({ mode: "manual", dialedNumberType: dialTarget, outcome: {
+          ...timing.payload(isConn),
+          connectivityDisposition: connectivity,
+          interestDisposition: isConn ? interest : null,
+          whoSpoke: isConn ? whoSpoke : "UNKNOWN",
+          objectionTags: isConn ? objectionTags : [],
+          agentNotes: notes || null,
+          followUpDueAt: followUpDueAt ? new Date(`${followUpDueAt}:00+05:30`).toISOString() : null,
+          followUpReason: followUpDueAt ? "Mobile callback" : null,
+        }}),
+      });
+      attemptKey.current = null;
+
+      if (openStudent) {
+        showToast({title:"Call saved",tone:"success"});
+        resetCallState();
+        router.push(isConn && ["INTERESTED","HIGHLY_INTERESTED","WANTS_COUNSELLING"].includes(interest) ? `/admissions/new?leadId=${currentLead.id}` : `/leads/${currentLead.id}#admission`);
+        return;
+      }
+      const savedName = currentLead.studentName;
+      resetCallState();
+
+      if (index + 1 < queue.length) {
+        setQueue(queue.filter(l => l.id !== currentLead.id));
+        window.scrollTo(0, 0);
+        showToast({ title: `Saved ${savedName} — next student ready`, tone: "success" });
+      } else {
+        showToast({ title: `Saved ${savedName} — batch completed`, tone: "success" });
+        await loadQueue();
+      }
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Failed to save disposition";
+      setError(msg);
+      showToast({ title: msg, tone: "error" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const canSave = !!connectivity && (connectivity !== "CONNECTED" || (!!interest && (interest !== "CALLBACK_REQUESTED" || !!followUpDueAt)));
+  const isConnected = connectivity === "CONNECTED";
+  const progressPct = queue.length > 0 ? Math.round(((index + 1) / queue.length) * 100) : 0;
+
+  return (
+    <div className="space-y-4 pb-24 lg:pb-0">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Mobile call list
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Call from your mobile, then return here to save the result.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => toggleLang("en")}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                lang === "en" ? "bg-slate-900 text-white dark:bg-blue-600" : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleLang("te")}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                lang === "te" ? "bg-slate-900 text-white dark:bg-blue-600" : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              తెలుగు
+            </button>
+          </div>
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              disabled={submitting || loading} onClick={() => setFilterMode("untouched")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                filterMode === "untouched"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              {lang === "te" ? "కొత్తవి" : "Untouched"}
+            </button>
+            <button
+              type="button"
+              disabled={submitting || loading} onClick={() => setFilterMode("all_active")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                filterMode === "all_active"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              {lang === "te" ? "అన్నీ" : "Due + new"}
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={submitting || loading} onClick={loadQueue}
+            aria-label="Reload calling queue"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {error && <ErrorNotice message={error} onRetry={currentLead ? () => setError(null) : loadQueue} />}
+
+      {loading ? (
+        <div className="crm-card">
+          <LoadingRows rows={6} />
+        </div>
+      ) : !currentLead ? (
+        <EmptyState
+          title="Queue is clear"
+          description="Check upcoming callbacks or request more leads from My day."
+          action={
+            <Link
+              href="/workspace"
+              className="rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white"
+            >
+              Go to My Workspace
+            </Link>
+          }
+        />
+      ) : (
+        <>
+          {/* Progress Strip */}
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+              {index + 1} / {queue.length}
+            </span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-[width] duration-200"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={submitting || index === 0}
+                onClick={() => {
+                  resetCallState();
+                  setIndex((i) => Math.max(0, i - 1));
+                }}
+                aria-label="Previous student"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={submitting || index + 1 >= queue.length}
+                onClick={() => {
+                  resetCallState();
+                  setIndex((i) => Math.min(queue.length - 1, i + 1));
+                }}
+                aria-label="Skip student"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                Skip <SkipForward className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {currentLead.nextFollowUpAt && <p className="rounded-xl bg-amber-100 px-4 py-3 text-sm font-medium text-amber-900">Callback due · {formatIstDateTimeLocal(new Date(currentLead.nextFollowUpAt)).replace("T"," ")} IST</p>}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left: Calling Deck Student Card + Collapsible Script */}
+            <div className="space-y-4 lg:col-span-5">
+              <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white shadow-lg">
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 px-2.5 py-0.5 font-semibold text-blue-200">
+                    <Sparkles className="h-3 w-3" /> Score {currentLead.leadScore}
+                  </span>
+                  <span className="mono-code text-slate-400">{currentLead.leadCode}</span>
+                </div>
+
+                <h2 className="mt-3 text-2xl font-bold tracking-tight text-white">
+                  {currentLead.studentName}
+                </h2>
+                <p className="mt-1 text-xs text-slate-300">
+                  {currentLead.course?.code ?? "General"} · {currentLead.preferredLanguage}
+                  {currentLead.city ? ` · ${currentLead.city}` : ""} ·{" "}
+                  {pluralize(currentLead.totalCallAttempts, "prior call")}
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-2 rounded-xl bg-slate-900 p-3 ring-1 ring-slate-800">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-400">Student</span>
+                    <span className="mono-code font-semibold text-white">
+                      {currentLead.primaryPhoneDisplay}
+                    </span>
+                  </div>
+                  {currentLead.guardianPhoneE164 && (
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-2 text-xs">
+                      <span className="text-slate-400">
+                        {currentLead.guardianName ? `Parent (${currentLead.guardianName})` : "Parent"}
+                      </span>
+                      <span className="mono-code font-semibold text-white">
+                        {currentLead.guardianPhoneDisplay}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Desktop & Card Dial Controls */}
+                <AdmissionLink lead={currentLead}/>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <select
+                    value={dialTarget}
+                    onChange={(e) => setDialTarget(e.target.value as "PRIMARY" | "GUARDIAN")}
+                    disabled={submitting}
+                    aria-label="Choose number to dial"
+                    className="h-11 min-w-0 appearance-none rounded-xl border border-slate-700 bg-slate-900 pl-3 pr-8 text-xs font-semibold text-white"
+                  >
+                    <option value="PRIMARY">Dial Student</option>
+                    {currentLead.guardianPhoneE164 && (
+                      <option value="GUARDIAN">Dial Parent</option>
+                    )}
+                  </select>
+
+                  <MobileCall number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  {currentLead.primaryPhoneE164 && currentLead.allowWhatsapp && !currentLead.isDnc ? (
+                    <a
+                      href={`https://wa.me/${currentLead.primaryPhoneE164.replace(/\D/g, "")}?text=${encodeURIComponent(
+                        lang === "te"
+                          ? `నమస్కారం ${currentLead.studentName} గారు, రాచకొండ సొల్యూషన్స్ నుంచి మాట్లాడుతున్నాం. కోచింగ్ వివరాల కోసం ఇక్కడ సందేశం పంపండి.`
+                          : `Namaskaram ${currentLead.studentName}, thank you for speaking with Rachakonda Solutions Admissions Desk regarding ${currentLead.course?.code ?? "EAPCET / NEET / POLYCET"} coaching. Reply here for brochure or institute visit details.`,
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600/30"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      WhatsApp
+                    </a>
+                  ) : (
+                    <span />
+                  )}
+                  <Link
+                    href={`/leads/${currentLead.id}`}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-300 hover:underline"
+                  >
+                    {lang === "te" ? "పూర్తి ప్రొఫైల్" : "Open full profile"} <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+              </div>
+
+              {/* Collapsible Coaching Call Script */}
+              <div className="crm-card overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setScriptOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    Quick Call Script ({currentLead.course?.code ?? "General"})
+                  </span>
+                  {scriptOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </button>
+                {scriptOpen && (() => {
+                  const script = getCallScript(currentLead, lang);
+                  return (
+                    <div className="space-y-2.5 border-t border-[var(--border-default)] px-4 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      <p>
+                        <strong className="text-slate-900 dark:text-slate-100">Opener:</strong>{" "}
+                        {script.opener}
+                      </p>
+                      <ul className="list-disc space-y-1 pl-4">
+                        {script.discovery.map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                      <p>
+                        <strong className="text-slate-900 dark:text-slate-100">Close:</strong>{" "}
+                        {script.close}
+                      </p>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Recent Interaction History */}
+              <div className="crm-card p-4">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Recent Activity
+                  </h3>
+                  <Badge tone="neutral">{history.length}</Badge>
+                </div>
+                {history.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {currentLead.totalCallAttempts === 0
+                      ? "Fresh student lead — no prior calls recorded."
+                      : "Activity log unavailable for this item."}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {history.map((h) => (
+                      <div
+                        key={h.id}
+                        className="rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {h.title}
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {new Date(h.timestamp).toLocaleDateString("en-IN")}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          {h.subtitle}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: One-Tap Disposition Sheet */}
+            <form id="manual-outcome" onSubmit={handleSaveAndNext} className="crm-card space-y-5 p-5 lg:col-span-7">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {lang === "te" ? "1. కాల్ కలిసిందా?" : "1. Was the call connected?"}
+                </h2>
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setMissed(false); setConnectivity("CONNECTED"); }}
+                    className={`h-11 rounded-xl border text-xs font-bold transition-colors ${
+                      isConnected
+                        ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                        : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    }`}
+                  >
+                    {lang === "te" ? "మాట్లాడారు" : "Connected"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMissed(true); setConnectivity(""); setInterest("");
+                    }}
+                    className={`h-11 rounded-xl border text-xs font-bold transition-colors ${
+                      missed
+                        ? "border-amber-600 bg-amber-600 text-white shadow-xs"
+                        : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    }`}
+                  >
+                    {lang === "te" ? "కలవలేదు" : "Not connected"}
+                  </button>
+                </div>
+
+                {missed && (
+                  <div className="mt-3 space-y-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {CONNECTIVITY_DISPOSITIONS.filter((d) => !d.isConnected && d.value !== "PROVIDER_FAILURE").map((d) => {
+                        const selected = connectivity === d.value;
+                        return (
+                          <button
+                            key={d.value}
+                            type="button"
+                            onClick={() => setConnectivity(d.value)}
+                            className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                              selected
+                                ? "border-amber-600 bg-amber-600 text-white shadow-xs"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+                            }`}
+                          >
+                            {d.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      {lang === "te"
+                        ? "ఆటో-రీట్రై: No Answer / Busy / Switched Off అయితే 4 గంటల్లో మళ్లీ ఫాలో-అప్ ఆటోమేటిక్‌గా సెట్ అవుతుంది."
+                        : "Auto-Retry: Saving No Answer / Busy / Switched Off automatically queues a retry in 4 hrs (max 5 attempts)."}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {timing.fields(isConnected)}
+              {isConnected && (
+                <>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      2. Who Spoke?
+                    </h2>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {WHO_SPOKE_OPTIONS.filter((w) => w.value !== "UNKNOWN").map((w) => {
+                        const selected = whoSpoke === w.value;
+                        return (
+                          <button
+                            key={w.value}
+                            type="button"
+                            onClick={() => setWhoSpoke(w.value)}
+                            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                              selected
+                                ? "border-blue-600 bg-blue-600 text-white shadow-xs"
+                                : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+                            }`}
+                          >
+                            {w.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      3. Student / Parent Interest
+                    </h2>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {INTEREST_DISPOSITIONS.map((i) => {
+                        const selected = interest === i.value;
+                        return (
+                          <button
+                            key={i.value}
+                            type="button"
+                            onClick={() => setInterest(i.value)}
+                            className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                              selected
+                                ? i.triggersDnc
+                                  ? "border-rose-600 bg-rose-600 text-white shadow-xs"
+                                  : "border-blue-600 bg-blue-600 text-white shadow-xs"
+                                : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+                            }`}
+                          >
+                            {i.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      4. Student / Parent Objections (Optional)
+                    </h2>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {OBJECTION_TAG_OPTIONS.map((tag) => {
+                        const selected = objectionTags.includes(tag.code);
+                        return (
+                          <button
+                            key={tag.code}
+                            type="button"
+                            onClick={() =>
+                              setObjectionTags((prev) =>
+                                prev.includes(tag.code)
+                                  ? prev.filter((t) => t !== tag.code)
+                                  : [...prev, tag.code],
+                              )
+                            }
+                            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                              selected
+                                ? "border-amber-600 bg-amber-600 text-white"
+                                : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+                            }`}
+                          >
+                            {lang === "te" ? TE_OBJECTIONS[tag.code] ?? tag.label : tag.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Smart Follow-up Presets (IST) */}
+              <div className="border-t border-[var(--border-default)] pt-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+                  <CalendarClock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  Schedule callback (IST){interest === "CALLBACK_REQUESTED" ? " · Required" : ""}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[
+                    { key: "1h", label: lang === "te" ? "1 గంటలో" : "In 1 hr" },
+                    { key: "6h", label: lang === "te" ? "6 గంటల్లో" : "In 6 hr" },
+                    { key: "evening", label: lang === "te" ? "సాయంత్రం 6" : "Evening 6 PM" },
+                    { key: "tomorrow_am", label: lang === "te" ? "రేపు 10 AM" : "Tomorrow 10 AM" },
+                    { key: "2d", label: lang === "te" ? "2 రోజుల్లో" : "In 2 Days" },
+                  ].map((chip) => (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() =>
+                        setQuickFollowUp(chip.key as "1h" | "6h" | "evening" | "tomorrow_am" | "2d")
+                      }
+                      className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                  {followUpDueAt && (
+                    <button
+                      type="button"
+                      onClick={() => setFollowUpDueAt("")}
+                      className="rounded-full px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:underline dark:text-rose-400"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="datetime-local"
+                  value={followUpDueAt}
+                  onChange={(e) => setFollowUpDueAt(e.target.value)}
+                  aria-label="Follow-up date and time in IST"
+                  className="mt-2.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:w-64 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="dialer-notes"
+                  className="mb-1.5 block text-xs font-bold text-slate-900 dark:text-slate-100"
+                >
+                  Quick Call Notes
+                </label>
+                <textarea
+                  id="dialer-notes"
+                  rows={3}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Parent asked about hostel fees, prefers morning batch…"
+                  className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              {isConnected && interest && interest !== "DO_NOT_CONTACT" && (
+                <button type="submit" value="student" disabled={!canSave || submitting}
+                  className="w-full rounded-xl border border-emerald-600 px-3 py-3 text-sm font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-400">
+                  Save & open counselling / admission
+                </button>
+              )}
+              {/* Desktop inline submit */}
+              <div className="hidden justify-end lg:flex">
+                <button
+                  type="submit"
+                  disabled={submitting || !canSave}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
+                >
+                  {submitting ? "Saving…" : "Save & next"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Mobile Sticky Thumb-Zone Bar (sits cleanly above bottom tab bar) */}
+          <div className="fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+            <MobileCall number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+            <button
+              type="submit" form="manual-outcome"
+              disabled={submitting || !canSave}
+              className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] text-xs font-bold text-white disabled:opacity-50"
+            >
+              {submitting ? "Saving…" : "Save & Next"}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,189 @@
+import {readyWhere} from "@/server/modules/admissions/form";
+import {estimate} from "@/server/modules/admissions/revenue";
+import { untouched } from "@/server/modules/calls/queue";
+import { admissionProgress, loggedCall } from "@/server/modules/admissions/progress";
+import { startOfIstDay } from "@/lib/date-ist";
+import { queueFilter, queueOrder } from "@/server/modules/calls/queue";
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { formatPhoneDisplay } from "@/lib/phone";
+import { buildLeadScopeWhere, hasPermission, requireApiAuth } from "@/server/auth/rbac";
+
+export const dynamic = "force-dynamic";
+
+const MAX_PENDING_UNTOUCHED_FOR_REQUEST = 0;
+
+export async function GET(request: Request) {
+  const auth = await requireApiAuth(request);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const startOfToday = startOfIstDay();
+
+  const isTelecaller = auth.actor.role === "TELECALLER";
+  const leadWhere = isTelecaller
+    ? { assignedAgentId: auth.actor.id, isDnc: false }
+    : { ...buildLeadScopeWhere(auth.actor), isDnc: false };
+
+  const [
+    user,
+    admissions,
+    assignedActiveCount,
+    untouchedCount,
+    completedOrClosedCount,
+    callsToday,
+    pendingFollowUps,
+    queueLeads,
+    recentRequests,
+  ] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: auth.actor.id },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        maxActiveLeads: true,
+        dailyCallTarget: true, incentivePerVisitInr:true,incentivePerAdmissionInr:true,
+        availabilityStatus: true,
+        availabilityUpdatedAt: true,
+      },
+    }),
+    admissionProgress(buildLeadScopeWhere(auth.actor)),
+    prisma.lead.count({
+      where: {
+        ...leadWhere,
+        stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+      },
+    }),
+    prisma.lead.count({
+      where: {
+        ...leadWhere,
+        ...untouched,
+      },
+    }),
+    prisma.lead.count({
+      where: {
+        ...leadWhere,
+        totalCallAttempts: { gt: 0 },
+      },
+    }),
+    prisma.callRecord.findMany({
+      where: {
+        ...(isTelecaller ? { agentId: auth.actor.id } : { lead: leadWhere }),
+        startedAt: { gte: startOfToday }, ...loggedCall,
+      },
+      select: {
+        connectivityDisposition: true,
+        interestDisposition: true,
+        connectedDurationSeconds: true,
+      },
+    }),
+    prisma.followUpTask.count({
+      where: {
+        assignedToId: auth.actor.id,
+        status: "PENDING",
+        dueAt: { lte: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+      },
+    }),
+    prisma.lead.findMany({
+      where: {
+        ...leadWhere,
+        ...queueFilter(),
+      },
+      include: {
+        course: { select: { code: true, name: true } },
+        source: { select: { name: true } },
+      },
+      orderBy: queueOrder,
+      take: 8,
+    }),
+    prisma.leadRequest.findMany({
+      where: { agentId: auth.actor.id },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+  ]);
+
+  const connectedToday = callsToday.filter(
+    (c) => c.connectivityDisposition === "CONNECTED",
+  ).length;
+  const interestedToday = callsToday.filter((c) =>
+    [
+      "HIGHLY_INTERESTED",
+      "INTERESTED",
+      "WANTS_BROCHURE",
+      "WANTS_DEMO",
+      "WANTS_COUNSELLING",
+    ].includes(c.interestDisposition ?? ""),
+  ).length;
+  const talkSecondsToday = callsToday.reduce(
+    (sum, c) => sum + (c.connectedDurationSeconds ?? 0),
+    0,
+  );
+
+  const hasPendingRequest = recentRequests.some((r) => r.status === "PENDING");
+  const eligibleForMoreLeads =
+    !hasPendingRequest && untouchedCount <= MAX_PENDING_UNTOUCHED_FOR_REQUEST;
+
+  const canUnmask = hasPermission(auth.actor.role, "leads:unmasked_phone");
+
+  const formattedQueue = queueLeads.map((l) => ({
+    id: l.id,
+    leadCode: l.leadCode,
+    studentName: l.studentName,
+    guardianName: l.guardianName,
+    contactPersonType: l.contactPersonType,
+    primaryPhoneDisplay: formatPhoneDisplay(l.primaryPhoneE164, !canUnmask),
+    guardianPhoneDisplay: formatPhoneDisplay(l.guardianPhoneE164, !canUnmask),
+    courseCode: l.course?.code ?? null,
+    courseName: l.course?.name ?? null,
+    city: l.city,
+    preferredLanguage: l.preferredLanguage,
+    campaignName: l.campaignName,
+    stage: l.stage,
+    leadScore: l.leadScore,
+    totalCallAttempts: l.totalCallAttempts,
+    nextFollowUpAt: l.nextFollowUpAt,
+  }));
+
+  const today={gte:startOfToday,lt:new Date(startOfToday.getTime()+86400000)};
+  const caller=auth.actor.id;
+  const [ready,overdue,visits,attended,enrolled,approved,receipts]=await Promise.all([
+    prisma.lead.count({where:{AND:[leadWhere,readyWhere],admissionFormSubmittedAt:null}}),
+    prisma.followUpTask.count({where:{assignedToId:caller,status:"PENDING",dueAt:{lt:new Date()},lead:leadWhere}}),
+    prisma.counsellingBooking.count({where:{lead:leadWhere,scheduledAt:today}}),
+    prisma.counsellingBooking.count({where:{bookedById:caller,status:"ATTENDED",attendedAt:today}}),
+    prisma.admissionRecord.count({where:{convertedByAgentId:caller,enrolledAt:today}}),
+    prisma.registrationPayment.aggregate({where:{status:"ADMIN_APPROVED",adminReviewedAt:today,
+      lead:{admissions:{some:{convertedByAgentId:caller}}}},_sum:{amountInr:true}}),
+    prisma.registrationPayment.count({where:{uploadedById:caller,status:{in:["PENDING_TL","TL_VERIFIED"]}}}),
+  ]);
+  return NextResponse.json({
+    mobile:{ready,overdue,visits,receipts,enrolled,revenue:approved._sum.amountInr??0,
+      incentive:estimate(attended,enrolled,user?.incentivePerVisitInr??0,user?.incentivePerAdmissionInr??0)},
+    agent: user,
+    today: {
+      admissionsToday: admissions.total,
+      assignedActive: assignedActiveCount,
+      contactedTotal: completedOrClosedCount,
+      pendingUntouched: untouchedCount,
+      callsCompletedToday: callsToday.length,
+      connectedToday,
+      interestedToday,
+      talkMinutesToday: Math.round(talkSecondsToday / 60),
+      pendingFollowUps,
+    },
+    leadQuota: {
+      eligibleForMoreLeads,
+      hasPendingRequest,
+      maxPendingThreshold: MAX_PENDING_UNTOUCHED_FOR_REQUEST,
+      eligibilityReason: hasPendingRequest
+        ? "You already have a pending lead request awaiting Admin/Supervisor review."
+        : untouchedCount > MAX_PENDING_UNTOUCHED_FOR_REQUEST
+          ? `Save a call result for each of the ${untouchedCount} remaining students to unlock your next batch.`
+          : "Ready for 10 or 20 new students. Your team lead or admin will review the request.",
+    },
+    nextLead: formattedQueue[0] ?? null,
+    queue: formattedQueue,
+    recentRequests,
+  });
+}

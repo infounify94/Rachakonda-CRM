@@ -1,0 +1,722 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  SUPERVISOR
+  TELECALLER
+  COUNSELLOR
+  MARKETING
+  AUDITOR
+}
+
+enum AuthProvider {
+  PASSWORD
+  GOOGLE
+}
+
+enum LeadStage {
+  NEW
+  ASSIGNED
+  ATTEMPTING_CONTACT
+  QUALIFIED_INTERESTED
+  COUNSELLING_BOOKED
+  ADMITTED
+  CLOSED_NOT_CONVERTED
+}
+
+enum ContactPersonType {
+  STUDENT
+  PARENT_GUARDIAN
+  BOTH
+}
+
+enum LearningMode {
+  ONLINE
+  OFFLINE
+  HYBRID
+  UNDECIDED
+}
+
+enum AssignmentMode {
+  MANUAL
+  ROUND_ROBIN
+  COURSE_BASED
+  LANGUAGE_BASED
+  WORKLOAD_BASED
+  SUPERVISOR_REASSIGN
+}
+
+enum CallDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum CallStatus {
+  INITIATED
+  RINGING
+  ANSWERED
+  COMPLETED
+  FAILED
+  MISSED
+}
+
+enum ConnectivityDisposition {
+  CONNECTED
+  NO_ANSWER
+  BUSY
+  SWITCHED_OFF
+  NOT_REACHABLE
+  OUT_OF_COVERAGE
+  CALL_DECLINED
+  INVALID_NUMBER
+  CALL_DROPPED
+  PROVIDER_FAILURE
+  TECHNICAL_FAILURE
+}
+
+enum InterestDisposition {
+  HIGHLY_INTERESTED
+  INTERESTED
+  CONSIDERING
+  WANTS_BROCHURE
+  WANTS_DEMO
+  WANTS_COUNSELLING
+  NEEDS_PARENT_DISCUSSION
+  CALLBACK_REQUESTED
+  NOT_INTERESTED
+  ALREADY_ENROLLED_ELSEWHERE
+  NOT_ELIGIBLE
+  WRONG_AUDIENCE
+  DO_NOT_CONTACT
+}
+
+enum WhoSpoke {
+  STUDENT
+  PARENT_GUARDIAN
+  BOTH
+  OTHER
+  UNKNOWN
+}
+
+enum DialedNumberType {
+  PRIMARY
+  GUARDIAN
+  ALTERNATE
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  RESCHEDULED
+  CANCELLED
+}
+
+enum FollowUpPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum AgentAvailability {
+  ONLINE
+  ON_BREAK
+  OFFLINE
+}
+
+enum LeadRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PaymentStatus {
+  PENDING_TL
+  TL_VERIFIED
+  ADMIN_APPROVED
+  REJECTED
+}
+
+enum EodStatus {
+  SUBMITTED
+  REVIEWED
+}
+
+enum CounsellingStatus {
+  BOOKED
+  ATTENDED
+  NO_SHOW
+  CANCELLED
+}
+
+enum CoachingType {
+  FREE
+  PAID
+  UNDECIDED
+}
+
+enum EligibilityStatus {
+  PENDING
+  ELIGIBLE
+  NOT_ELIGIBLE
+}
+
+model User {
+  reportingToId String? @map("reporting_to_id") @db.Uuid
+  reportingTo User? @relation("ReportingLine",fields:[reportingToId],references:[id],onDelete:SetNull)
+  directReports User[] @relation("ReportingLine")
+  submittedForms Lead[] @relation("FormSubmitter")
+  conversions AdmissionRecord[] @relation("ConversionAgent")
+  @@index([reportingToId])
+  id                  String    @id @default(uuid()) @db.Uuid
+  name                String    @db.VarChar(120)
+  email               String    @unique @db.VarChar(180)
+  phoneE164           String?   @map("phone_e164") @db.VarChar(20)
+  passwordHash        String?   @map("password_hash") @db.Text
+  role                UserRole  @default(TELECALLER)
+  isActive            Boolean   @default(true) @map("is_active")
+  mustChangePassword  Boolean   @default(true) @map("must_change_password")
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt         DateTime? @map("last_login_at") @db.Timestamptz(3)
+  maxActiveLeads        Int               @default(100) @map("max_active_leads")
+  dailyCallTarget       Int               @default(65) @map("daily_call_target")
+  dailyVisitTarget      Int               @default(3) @map("daily_visit_target")
+  dailyFeeTargetInr     Int               @default(5000) @map("daily_fee_target_inr")
+  incentivePerVisitInr  Int               @default(50) @map("incentive_per_visit_inr")
+  incentivePerAdmissionInr Int            @default(250) @map("incentive_per_admission_inr")
+  breakAllowanceMinutes Int               @default(45) @map("break_allowance_minutes")
+  preferredLanguages    String[]          @default(["English", "Telugu"]) @map("preferred_languages")
+  availabilityStatus  AgentAvailability @default(OFFLINE) @map("availability_status")
+  availabilityUpdatedAt DateTime?       @map("availability_updated_at") @db.Timestamptz(3)
+  createdById         String?   @map("created_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  identities            UserIdentity[]
+  sessions              UserSession[]
+  passwordResetTokens   PasswordResetToken[] @relation("ResetTargetUser")
+  issuedResetTokens     PasswordResetToken[] @relation("ResetIssuedBy")
+  teamMemberships       TeamMember[]
+  ledTeams              Team[]               @relation("TeamLead")
+  assignedLeads         Lead[]               @relation("LeadAssignedAgent")
+  assignmentsFrom       LeadAssignment[]     @relation("AssignmentFromAgent")
+  assignmentsTo         LeadAssignment[]     @relation("AssignmentToAgent")
+  assignmentsMade       LeadAssignment[]     @relation("AssignmentActor")
+  importBatches         LeadImportBatch[]
+  callRecords           CallRecord[]
+  followUpsAssigned     FollowUpTask[]       @relation("FollowUpAssignee")
+  followUpsCreated      FollowUpTask[]       @relation("FollowUpCreator")
+  leadRequests          LeadRequest[]        @relation("LeadRequestAgent")
+  reviewedLeadRequests  LeadRequest[]        @relation("LeadRequestReviewer")
+  presenceLogs          AgentPresenceLog[]
+  counsellingAssigned   CounsellingBooking[] @relation("CounsellingCounsellor")
+  counsellingBooked     CounsellingBooking[] @relation("CounsellingBooker")
+  admissionsRecorded    AdmissionRecord[]    @relation("AdmissionRecorder")
+  lastCalledLeads       Lead[]               @relation("LeadLastCalledBy")
+  paymentsUploaded      RegistrationPayment[] @relation("PaymentUploader")
+  paymentsTlReviewed    RegistrationPayment[] @relation("PaymentTlReviewer")
+  paymentsAdminReviewed RegistrationPayment[] @relation("PaymentAdminReviewer")
+  eodReportsSubmitted   EodReport[]          @relation("EodUser")
+  eodReportsReviewed    EodReport[]          @relation("EodReviewer")
+  auditLogs             AuditLog[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model UserIdentity {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  provider       AuthProvider
+  providerUserId String       @map("provider_user_id") @db.VarChar(255)
+  emailVerified  Boolean      @default(false) @map("email_verified")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+  @@map("user_identities")
+}
+
+model UserSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.VarChar(128)
+  clientType       String    @default("web") @map("client_type") @db.VarChar(20)
+  deviceId         String?   @map("device_id") @db.VarChar(120)
+  deviceName       String?   @map("device_name") @db.VarChar(120)
+  appVersion       String?   @map("app_version") @db.VarChar(40)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(255)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash") @db.VarChar(128)
+  issuedById  String?   @map("issued_by_id") @db.Uuid
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user     User  @relation("ResetTargetUser", fields: [userId], references: [id], onDelete: Cascade)
+  issuedBy User? @relation("ResetIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, usedAt])
+  @@map("password_reset_tokens")
+}
+
+model Team {
+  conversions AdmissionRecord[]
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  leadUserId  String?  @map("lead_user_id") @db.Uuid
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  leadUser      User?        @relation("TeamLead", fields: [leadUserId], references: [id], onDelete: SetNull)
+  members       TeamMember[]
+  assignedLeads Lead[]
+  eodReports    EodReport[]
+
+  @@index([leadUserId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  teamId    String   @map("team_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model Course {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(40)
+  name        String   @db.VarChar(120)
+  category    String   @default("Medical/Engineering") @db.VarChar(80)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  leads      Lead[]
+  admissions AdmissionRecord[]
+
+  @@map("courses")
+}
+
+model LeadSource {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(60)
+  name      String   @db.VarChar(120)
+  channel   String   @default("website") @db.VarChar(40)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  leads         Lead[]
+  importBatches LeadImportBatch[]
+
+  @@map("lead_sources")
+}
+
+model LeadImportBatch {
+  id               String   @id @default(uuid()) @db.Uuid
+  fileName         String   @map("file_name") @db.VarChar(255)
+  sourceId         String?  @map("source_id") @db.Uuid
+  campaignName     String?  @map("campaign_name") @db.VarChar(120)
+  consentBasis     String   @map("consent_basis") @db.VarChar(255)
+  totalRows        Int      @default(0) @map("total_rows")
+  insertedRows     Int      @default(0) @map("inserted_rows")
+  mergedRows       Int      @default(0) @map("merged_rows")
+  skippedRows      Int      @default(0) @map("skipped_rows")
+  invalidRows      Int      @default(0) @map("invalid_rows")
+  importedById     String   @map("imported_by_id") @db.Uuid
+  summaryJson      Json?    @map("summary_json")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  source     LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  importedBy User        @relation(fields: [importedById], references: [id], onDelete: Restrict)
+  leads      Lead[]
+
+  @@index([importedById])
+  @@index([sourceId])
+  @@map("lead_import_batches")
+}
+
+model Lead {
+  admissionFormSubmittedAt DateTime? @map("admission_form_submitted_at") @db.Timestamptz(3)
+  admissionFormSubmittedById String? @map("admission_form_submitted_by_id") @db.Uuid
+  admissionFormSubmittedBy User? @relation("FormSubmitter", fields:[admissionFormSubmittedById],references:[id],onDelete:SetNull)
+  committedFeeInr Int? @map("committed_fee_inr")
+  batchPreference String? @map("batch_preference") @db.VarChar(100)
+  id                     String                   @id @default(uuid()) @db.Uuid
+  leadCode               String                   @unique @map("lead_code") @db.VarChar(32)
+  studentName            String                   @map("student_name") @db.VarChar(160)
+  guardianName           String?                  @map("guardian_name") @db.VarChar(160)
+  contactPersonType      ContactPersonType        @default(STUDENT) @map("contact_person_type")
+  primaryPhoneE164       String                   @unique @map("primary_phone_e164") @db.VarChar(20)
+  guardianPhoneE164      String?                  @map("guardian_phone_e164") @db.VarChar(20)
+  alternatePhoneE164     String?                  @map("alternate_phone_e164") @db.VarChar(20)
+  email                  String?                  @db.VarChar(180)
+  courseId               String?                  @map("course_id") @db.Uuid
+  examYear               Int?                     @map("exam_year")
+  academicCycle          String?                  @map("academic_cycle") @db.VarChar(60)
+  educationLevel         String?                  @map("education_level") @db.VarChar(80)
+  learningMode           LearningMode             @default(UNDECIDED) @map("learning_mode")
+  city                   String?                  @db.VarChar(100)
+  district               String?                  @db.VarChar(100)
+  mandal                 String?                  @db.VarChar(100)
+  villageTown            String?                  @map("village_town") @db.VarChar(120)
+  preferredLanguage      String                   @default("Telugu") @map("preferred_language") @db.VarChar(40)
+  preferredCentre        String?                  @map("preferred_centre") @db.VarChar(100)
+  schoolCollege          String?                  @map("school_college") @db.VarChar(160)
+  preferredCollege       String?                  @map("preferred_college") @db.VarChar(160)
+  coachingType           CoachingType             @default(FREE) @map("coaching_type")
+  entranceExamScore      String?                  @map("entrance_exam_score") @db.VarChar(80)
+  entranceExamRank       Int?                     @map("entrance_exam_rank")
+  eligibilityStatus      EligibilityStatus        @default(PENDING) @map("eligibility_status")
+  applicationNo          String?                  @unique @map("application_no") @db.VarChar(40)
+  stage                  LeadStage                @default(NEW)
+  latestConnectivity     ConnectivityDisposition? @map("latest_connectivity")
+  latestInterest         InterestDisposition?     @map("latest_interest")
+  isUrgent               Boolean                  @default(false) @map("is_urgent")
+  assignedAgentId        String?                  @map("assigned_agent_id") @db.Uuid
+  assignedTeamId         String?                  @map("assigned_team_id") @db.Uuid
+  lastCalledById         String?                  @map("last_called_by_id") @db.Uuid
+  assignedAt             DateTime?                @map("assigned_at") @db.Timestamptz(3)
+  lockExpiresAt          DateTime?                @map("lock_expires_at") @db.Timestamptz(3)
+  firstContactedAt       DateTime?                @map("first_contacted_at") @db.Timestamptz(3)
+  lastContactedAt        DateTime?                @map("last_contacted_at") @db.Timestamptz(3)
+  nextFollowUpAt         DateTime?                @map("next_follow_up_at") @db.Timestamptz(3)
+  totalCallAttempts      Int                      @default(0) @map("total_call_attempts")
+  isDnc                  Boolean                  @default(false) @map("is_dnc")
+  dncReason              String?                  @map("dnc_reason") @db.VarChar(255)
+  dncUpdatedAt           DateTime?                @map("dnc_updated_at") @db.Timestamptz(3)
+  allowCall              Boolean                  @default(true) @map("allow_call")
+  allowWhatsapp          Boolean                  @default(false) @map("allow_whatsapp")
+  allowEmail             Boolean                  @default(false) @map("allow_email")
+  consentNotes           String?                  @map("consent_notes") @db.VarChar(255)
+  leadScore              Int                      @default(0) @map("lead_score")
+  sourceId               String?                  @map("source_id") @db.Uuid
+  campaignName           String?                  @map("campaign_name") @db.VarChar(120)
+  utmSource              String?                  @map("utm_source") @db.VarChar(120)
+  utmMedium              String?                  @map("utm_medium") @db.VarChar(120)
+  utmCampaign            String?                  @map("utm_campaign") @db.VarChar(120)
+  importBatchId          String?                  @map("import_batch_id") @db.Uuid
+  notes                  String?                  @db.Text
+  customFields           Json?                    @map("custom_fields")
+  createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  course         Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  assignedAgent  User?            @relation("LeadAssignedAgent", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  assignedTeam   Team?            @relation(fields: [assignedTeamId], references: [id], onDelete: SetNull)
+  lastCalledBy   User?            @relation("LeadLastCalledBy", fields: [lastCalledById], references: [id], onDelete: SetNull)
+  source         LeadSource?      @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  importBatch    LeadImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  assignments          LeadAssignment[]
+  callRecords          CallRecord[]
+  followUpTasks        FollowUpTask[]
+  counsellingBookings  CounsellingBooking[]
+  admissions           AdmissionRecord[]
+  registrationPayments RegistrationPayment[]
+  auditLogs            AuditLog[]
+
+  @@index([stage, isDnc])
+  @@index([isUrgent, isDnc, nextFollowUpAt])
+  @@index([assignedAgentId, stage])
+  @@index([lastCalledById])
+  @@index([courseId, stage])
+  @@index([sourceId, createdAt])
+  @@index([nextFollowUpAt])
+  @@index([guardianPhoneE164])
+  @@index([createdAt])
+  @@map("leads")
+}
+
+model LeadAssignment {
+  id            String         @id @default(uuid()) @db.Uuid
+  leadId        String         @map("lead_id") @db.Uuid
+  fromAgentId   String?        @map("from_agent_id") @db.Uuid
+  toAgentId     String?        @map("to_agent_id") @db.Uuid
+  assignedById  String?        @map("assigned_by_id") @db.Uuid
+  mode          AssignmentMode
+  reason        String?        @db.VarChar(255)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  lead       Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  fromAgent  User? @relation("AssignmentFromAgent", fields: [fromAgentId], references: [id], onDelete: SetNull)
+  toAgent    User? @relation("AssignmentToAgent", fields: [toAgentId], references: [id], onDelete: SetNull)
+  assignedBy User? @relation("AssignmentActor", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([toAgentId, createdAt])
+  @@map("lead_assignments")
+}
+
+model CallRecord {
+  id                       String                   @id @default(uuid()) @db.Uuid
+  leadId                   String                   @map("lead_id") @db.Uuid
+  agentId                  String                   @map("agent_id") @db.Uuid
+  provider                 String                   @default("sandbox") @db.VarChar(40)
+  providerCallRef          String?                  @unique @map("provider_call_ref") @db.VarChar(120)
+  idempotencyKey           String?                  @unique @map("idempotency_key") @db.VarChar(120)
+  direction                CallDirection            @default(OUTBOUND)
+  dialedNumberType         DialedNumberType         @default(PRIMARY) @map("dialed_number_type")
+  dialedPhoneE164          String                   @map("dialed_phone_e164") @db.VarChar(20)
+  whoSpoke                 WhoSpoke                 @default(UNKNOWN) @map("who_spoke")
+  callStatus               CallStatus               @default(INITIATED) @map("call_status")
+  connectivityDisposition  ConnectivityDisposition? @map("connectivity_disposition")
+  interestDisposition      InterestDisposition?     @map("interest_disposition")
+  startedAt                DateTime                 @default(now()) @map("started_at") @db.Timestamptz(3)
+  ringingAt                DateTime?                @map("ringing_at") @db.Timestamptz(3)
+  answeredAt               DateTime?                @map("answered_at") @db.Timestamptz(3)
+  endedAt                  DateTime?                @map("ended_at") @db.Timestamptz(3)
+  connectedDurationSeconds Int                      @default(0) @map("connected_duration_seconds")
+  objectionTags            String[]                 @default([]) @map("objection_tags")
+  agentNotes               String?                  @map("agent_notes") @db.Text
+  isSandbox                Boolean                  @default(true) @map("is_sandbox")
+  rawProviderPayload       Json?                    @map("raw_provider_payload")
+  createdAt                DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lead          Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  agent         User           @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  followUpTasks FollowUpTask[]
+
+  @@index([leadId, startedAt])
+  @@index([agentId, startedAt])
+  @@index([connectivityDisposition, startedAt])
+  @@map("call_records")
+}
+
+model FollowUpTask {
+  id               String           @id @default(uuid()) @db.Uuid
+  leadId           String           @map("lead_id") @db.Uuid
+  assignedToId     String           @map("assigned_to_id") @db.Uuid
+  createdById      String           @map("created_by_id") @db.Uuid
+  callRecordId     String?          @map("call_record_id") @db.Uuid
+  idempotencyKey   String?          @unique @map("idempotency_key") @db.VarChar(120)
+  dueAt            DateTime         @map("due_at") @db.Timestamptz(3)
+  priority         FollowUpPriority @default(MEDIUM)
+  status           FollowUpStatus   @default(PENDING)
+  reason           String           @db.VarChar(255)
+  notes            String?          @db.Text
+  rescheduleCount  Int              @default(0) @map("reschedule_count")
+  rescheduleReason String?          @map("reschedule_reason") @db.VarChar(255)
+  completedAt      DateTime?        @map("completed_at") @db.Timestamptz(3)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lead       Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignedTo User        @relation("FollowUpAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
+  createdBy  User        @relation("FollowUpCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  callRecord CallRecord? @relation(fields: [callRecordId], references: [id], onDelete: SetNull)
+
+  @@index([assignedToId, status, dueAt])
+  @@index([leadId, status])
+  @@index([dueAt, status])
+  @@map("follow_up_tasks")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  leadId     String?  @map("lead_id") @db.Uuid
+  action     String   @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(60)
+  entityId   String?  @map("entity_id") @db.VarChar(80)
+  summary    String   @db.VarChar(255)
+  metadata   Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  lead  Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model LeadRequest {
+  id               String            @id @default(uuid()) @db.Uuid
+  agentId          String            @map("agent_id") @db.Uuid
+  requestedCount   Int               @default(15) @map("requested_count")
+  pendingAtRequest Int               @default(0) @map("pending_at_request")
+  status           LeadRequestStatus @default(PENDING)
+  reason           String?           @db.VarChar(255)
+  reviewedById     String?           @map("reviewed_by_id") @db.Uuid
+  reviewNote       String?           @map("review_note") @db.VarChar(255)
+  assignedCount    Int               @default(0) @map("assigned_count")
+  reviewedAt       DateTime?         @map("reviewed_at") @db.Timestamptz(3)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  agent      User  @relation("LeadRequestAgent", fields: [agentId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("LeadRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([agentId, status])
+  @@map("lead_requests")
+}
+
+model AgentPresenceLog {
+  id              String            @id @default(uuid()) @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  status          AgentAvailability
+  reason          String?           @db.VarChar(120)
+  startedAt       DateTime          @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt         DateTime?         @map("ended_at") @db.Timestamptz(3)
+  durationSeconds Int               @default(0) @map("duration_seconds")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startedAt])
+  @@index([status, endedAt])
+  @@map("agent_presence_logs")
+}
+
+model CounsellingBooking {
+  id           String            @id @default(uuid()) @db.Uuid
+  leadId       String            @map("lead_id") @db.Uuid
+  counsellorId String?           @map("counsellor_id") @db.Uuid
+  bookedById   String            @map("booked_by_id") @db.Uuid
+  scheduledAt  DateTime          @map("scheduled_at") @db.Timestamptz(3)
+  mode         LearningMode      @default(OFFLINE)
+  centreName   String?           @map("centre_name") @db.VarChar(100)
+  status       CounsellingStatus @default(BOOKED)
+  attendedAt   DateTime?         @map("attended_at") @db.Timestamptz(3)
+  notes        String?           @db.Text
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lead       Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  counsellor User? @relation("CounsellingCounsellor", fields: [counsellorId], references: [id], onDelete: SetNull)
+  bookedBy   User  @relation("CounsellingBooker", fields: [bookedById], references: [id], onDelete: Restrict)
+
+  @@index([leadId, scheduledAt])
+  @@index([status, scheduledAt])
+  @@map("counselling_bookings")
+}
+
+model AdmissionRecord {
+  convertedByAgentId String? @map("converted_by_agent_id") @db.Uuid
+  convertedTeamId String? @map("converted_team_id") @db.Uuid
+  convertedByAgent User? @relation("ConversionAgent",fields:[convertedByAgentId],references:[id],onDelete:SetNull)
+  convertedTeam Team? @relation(fields:[convertedTeamId],references:[id],onDelete:SetNull)
+  creditOverridden Boolean @default(false) @map("credit_overridden")
+  @@index([convertedByAgentId])
+  @@index([convertedTeamId])
+  id                    String   @id @default(uuid()) @db.Uuid
+  leadId                String   @map("lead_id") @db.Uuid
+  courseId              String?  @map("course_id") @db.Uuid
+  admittedById          String   @map("admitted_by_id") @db.Uuid
+  batchName             String?  @map("batch_name") @db.VarChar(100)
+  academicCycle         String?  @map("academic_cycle") @db.VarChar(60)
+  studentIdCode         String?  @unique @map("student_id_code") @db.VarChar(40)
+  coachingType          CoachingType @default(FREE) @map("coaching_type")
+  feeAmountInr          Int?     @map("fee_amount_inr")
+  enrolledAt            DateTime @default(now()) @map("enrolled_at") @db.Timestamptz(3)
+  telecallingInfluenced Boolean  @default(false) @map("telecalling_influenced")
+  notes                 String?  @db.Text
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  lead       Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  course     Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  admittedBy User    @relation("AdmissionRecorder", fields: [admittedById], references: [id], onDelete: Restrict)
+
+  @@index([leadId])
+  @@index([courseId, enrolledAt])
+  @@index([telecallingInfluenced, enrolledAt])
+  @@map("admission_records")
+}
+
+model RegistrationPayment {
+  id                 String        @id @default(uuid()) @db.Uuid
+  leadId             String        @map("lead_id") @db.Uuid
+  uploadedById       String        @map("uploaded_by_id") @db.Uuid
+  amountInr          Int           @default(2500) @map("amount_inr")
+  paymentMethod      String        @default("UPI") @map("payment_method") @db.VarChar(40)
+  utrReference       String?       @map("utr_reference") @db.VarChar(120)
+  receiptFileName    String?       @map("receipt_file_name") @db.VarChar(255)
+  receiptMimeType    String?       @map("receipt_mime_type") @db.VarChar(100)
+  receiptStoragePath String?       @map("receipt_storage_path") @db.VarChar(500)
+  status             PaymentStatus @default(PENDING_TL)
+  tlReviewedById     String?       @map("tl_reviewed_by_id") @db.Uuid
+  tlNote             String?       @map("tl_note") @db.VarChar(255)
+  tlReviewedAt       DateTime?     @map("tl_reviewed_at") @db.Timestamptz(3)
+  adminReviewedById  String?       @map("admin_reviewed_by_id") @db.Uuid
+  adminNote          String?       @map("admin_note") @db.VarChar(255)
+  adminReviewedAt    DateTime?     @map("admin_reviewed_at") @db.Timestamptz(3)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lead            Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  uploadedBy      User  @relation("PaymentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  tlReviewedBy    User? @relation("PaymentTlReviewer", fields: [tlReviewedById], references: [id], onDelete: SetNull)
+  adminReviewedBy User? @relation("PaymentAdminReviewer", fields: [adminReviewedById], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([status, createdAt])
+  @@index([uploadedById, createdAt])
+  @@map("registration_payments")
+}
+
+model EodReport {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  teamId          String?   @map("team_id") @db.Uuid
+  reportDate      String    @map("report_date") @db.VarChar(10)
+  roleScope       String    @default("TELECALLER") @map("role_scope") @db.VarChar(24)
+  callsMade       Int       @default(0) @map("calls_made")
+  connectedCalls  Int       @default(0) @map("connected_calls")
+  interestedCount Int       @default(0) @map("interested_count")
+  visitsBooked    Int       @default(0) @map("visits_booked")
+  visitsAttended  Int       @default(0) @map("visits_attended")
+  feesUploadedInr Int       @default(0) @map("fees_uploaded_inr")
+  summaryNotes    String?   @map("summary_notes") @db.Text
+  status          EodStatus @default(SUBMITTED)
+  reviewedById    String?   @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user       User  @relation("EodUser", fields: [userId], references: [id], onDelete: Cascade)
+  team       Team? @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  reviewedBy User? @relation("EodReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, reportDate])
+  @@index([teamId, reportDate])
+  @@index([status, reportDate])
+  @@map("eod_reports")
+}

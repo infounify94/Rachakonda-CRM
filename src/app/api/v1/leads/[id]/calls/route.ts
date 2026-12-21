@@ -1,0 +1,185 @@
+import { dispositionSchema, saveOutcome } from "@/server/modules/calls/save-outcome";
+import { validateDispositionOutcome } from "@/server/modules/calls/disposition";
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { buildLeadScopeWhere, requireApiAuth } from "@/server/auth/rbac";
+import { writeAuditLog } from "@/server/modules/audit";
+import { getTelephonyProvider } from "@/server/modules/telephony/adapter";
+
+const createCallSchema = z.object({
+  dialedNumberType: z.enum(["PRIMARY", "GUARDIAN", "ALTERNATE"]).default("PRIMARY"),
+  outcome: dispositionSchema.optional(),
+  mode: z.enum(["provider", "manual"]).default("provider"),
+});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireApiAuth(request, { permission: "calls:execute" });
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const { id: leadId } = await context.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId)) {
+    return NextResponse.json({ error: "INVALID_ID", message: "Invalid lead identifier" }, { status: 400 });
+  }
+  const idempotencyKey = request.headers.get("idempotency-key")?.trim() || null;
+
+  const scopeWhere = buildLeadScopeWhere(auth.actor);
+  const lead = await prisma.lead.findFirst({ where: { AND: [{ id: leadId }, scopeWhere] } });
+
+  if (!lead) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "Lead not found or access denied" },
+      { status: 404 },
+    );
+  }
+
+  if (idempotencyKey) {
+    const existingCall = await prisma.callRecord.findFirst({
+      where: { idempotencyKey, leadId: lead.id, agentId: auth.actor.id },
+    });
+    if (existingCall) {
+      return NextResponse.json({ call: existingCall, deduplicated: true });
+    }
+  }
+
+  if (lead.isDnc || !lead.allowCall) {
+    return NextResponse.json(
+      {
+        error: "DNC_SUPPRESSED",
+        message: "Outbound calls are blocked because this lead is marked Do Not Contact / Call Suppressed.",
+      },
+      { status: 403 },
+    );
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const parsed = createCallSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "Invalid call initiation request" },
+      { status: 400 },
+    );
+  }
+
+  const outcome = parsed.data.outcome;
+  const validation = outcome && validateDispositionOutcome(outcome);
+  if (outcome && (parsed.data.mode !== "manual" || !validation?.valid ||
+      (outcome.connectivityDisposition === "CONNECTED" && !outcome.interestDisposition))) {
+    return NextResponse.json({ error: "INVALID_OUTCOME", message: validation?.error ?? "Choose a call result" }, { status: 400 });
+  }
+
+  const reportedStart = outcome?.reportedStart ? new Date(outcome.reportedStart) : undefined;
+  if (reportedStart && (reportedStart.getTime() > Date.now() || reportedStart < lead.createdAt)) {
+    return NextResponse.json({ error:"INVALID_TIME", message:"Call time must be between student creation and now." }, { status:400 });
+  }
+  if (outcome?.interestDisposition === "CALLBACK_REQUESTED" && !outcome.followUpDueAt) {
+    return NextResponse.json({ error:"MISSING_CALLBACK", message:"Choose a callback date and time." }, { status:400 });
+  }
+  if (outcome?.followUpDueAt && new Date(outcome.followUpDueAt).getTime() <= Date.now()) {
+    return NextResponse.json({ error:"INVALID_CALLBACK", message:"Choose a future callback time." }, { status:400 });
+  }
+
+  let destinationPhone = lead.primaryPhoneE164;
+  if (parsed.data.dialedNumberType === "GUARDIAN") {
+    if (!lead.guardianPhoneE164) {
+      return NextResponse.json(
+        { error: "MISSING_GUARDIAN_PHONE", message: "No guardian phone is saved for this lead" },
+        { status: 400 },
+      );
+    }
+    destinationPhone = lead.guardianPhoneE164;
+  } else if (parsed.data.dialedNumberType === "ALTERNATE") {
+    if (!lead.alternatePhoneE164) {
+      return NextResponse.json(
+        { error: "MISSING_ALTERNATE_PHONE", message: "No alternate phone is saved for this lead" },
+        { status: 400 },
+      );
+    }
+    destinationPhone = lead.alternatePhoneE164;
+  }
+
+  const agent = await prisma.user.findUnique({
+    where: { id: auth.actor.id },
+    select: { phoneE164: true },
+  });
+
+  const callId = crypto.randomUUID();
+
+  const initResult =
+    parsed.data.mode === "provider"
+      ? await getTelephonyProvider().initiateCall({
+          callId,
+          leadId: lead.id,
+          agentId: auth.actor.id,
+          agentPhoneE164: agent?.phoneE164 ?? null,
+          destinationPhoneE164: destinationPhone,
+        })
+      : {
+          provider: "manual",
+          providerCallRef: `MAN-${crypto.randomUUID().slice(0, 12).toUpperCase()}`,
+          initialStatus: "COMPLETED" as const,
+          isSandbox: false,
+          message: "Manual call attempt logged by agent",
+        };
+
+  const created = await prisma.$transaction(async (tx) => {
+    const call = await tx.callRecord.create({
+      data: {
+        id: callId,
+        leadId: lead.id,
+        agentId: auth.actor.id,
+        startedAt: reportedStart,
+        connectedDurationSeconds: outcome?.connectivityDisposition === "CONNECTED" ? (outcome.connectedDurationSeconds ?? 0) : 0,
+        provider: initResult.provider,
+        providerCallRef: initResult.providerCallRef,
+        idempotencyKey,
+        direction: "OUTBOUND",
+        dialedNumberType: parsed.data.dialedNumberType,
+        dialedPhoneE164: destinationPhone,
+        callStatus: initResult.initialStatus,
+        isSandbox: initResult.isSandbox,
+      },
+    });
+
+    const updatedLead = await tx.lead.update({
+      where: { id: lead.id },
+      data: {
+        totalCallAttempts: { increment: 1 },
+        firstContactedAt: lead.firstContactedAt && lead.firstContactedAt < call.startedAt ? lead.firstContactedAt : call.startedAt,
+        lastContactedAt: lead.lastContactedAt && lead.lastContactedAt > call.startedAt ? lead.lastContactedAt : call.startedAt,
+        stage: lead.stage === "NEW" || lead.stage === "ASSIGNED" ? "ATTEMPTING_CONTACT" : lead.stage,
+      },
+    });
+
+    await writeAuditLog(
+      {
+        actorId: auth.actor.id,
+        leadId: lead.id,
+        action: "CALL_INITIATED",
+        entityType: "CallRecord",
+        entityId: call.id,
+        summary: `Initiated ${initResult.provider} call (${parsed.data.dialedNumberType})`,
+      },
+      tx,
+    );
+
+    if (outcome && validation) {
+      const saved = await saveOutcome(tx, { ...call, lead: updatedLead }, auth.actor.id, outcome, validation);
+      return saved.updatedCall;
+    }
+    return call;
+  });
+
+  return NextResponse.json(
+    {
+      call: created,
+      providerMessage: initResult.message,
+      isSandbox: initResult.isSandbox,
+    },
+    { status: 201 },
+  );
+}

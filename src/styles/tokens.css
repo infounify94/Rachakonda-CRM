@@ -1,0 +1,78 @@
+:root {
+  --font-sans: system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+  color-scheme: light;
+
+  /* Light Surfaces */
+  --bg-canvas: #f4f6fa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eef2f7;
+  --bg-sidebar: #0a1120;
+  --bg-sidebar-hover: #152138;
+
+  /* Borders */
+  --border-default: #dfe5ee;
+  --border-strong: #c8d3e1;
+
+  /* Text */
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-on-dark: #f8fafc;
+  --text-on-dark-muted: #94a3b8;
+
+  /* Brand — Operational Cobalt */
+  --brand-primary: #2563eb;
+  --brand-primary-hover: #1d4ed8;
+  --brand-soft: #eff6ff;
+
+  /* Semantic */
+  --success-fg: #047857;
+  --success-bg: #ecfdf5;
+  --warning-fg: #b45309;
+  --warning-bg: #fffbeb;
+  --danger-fg: #be123c;
+  --danger-bg: #fff1f2;
+  --info-fg: #0369a1;
+  --info-bg: #f0f9ff;
+
+  /* Radii & Elevation */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 4px 16px -4px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --bg-canvas: #080d18;
+  --bg-surface: #0f172a;
+  --bg-subtle: #162033;
+  --bg-sidebar: #060a14;
+  --bg-sidebar-hover: #131e33;
+
+  --border-default: #1e293b;
+  --border-strong: #334155;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --brand-primary: #3b82f6;
+  --brand-primary-hover: #2563eb;
+  --brand-soft: rgba(59, 130, 246, 0.14);
+
+  --success-fg: #6ee7b7;
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --warning-fg: #fcd34d;
+  --warning-bg: rgba(245, 158, 11, 0.14);
+  --danger-fg: #fda4af;
+  --danger-bg: rgba(244, 63, 94, 0.14);
+  --info-fg: #7dd3fc;
+  --info-bg: rgba(14, 165, 233, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -8px rgba(0, 0, 0, 0.35);
+  --shadow-card-hover: 0 6px 20px -6px rgba(0, 0, 0, 0.5);
+}

@@ -1,0 +1,8 @@
+.rs-login { color-scheme: light; }
+@media (prefers-reduced-motion: no-preference) {
+  .rs-login-card { animation: rs-enter .3s ease-out; }
+  @keyframes rs-enter { from { opacity: 0; transform: translateY(20px); } }
+}
+.dark .rs-login .text-slate-900 { color: #0f172a; }
+.dark .rs-login .text-slate-700, .dark .rs-login .text-slate-600 { color: #334155; }
+.dark .rs-login input { background: #f8fafc; color: #0f172a; border-color: #e2e8f0; }

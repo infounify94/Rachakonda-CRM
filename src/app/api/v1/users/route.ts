@@ -1,0 +1,288 @@
+import { singleMode } from "@/server/auth/single";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { normalizeIndianPhone } from "@/lib/phone";
+import { generateTemporaryPassword, hashPassword } from "@/server/auth/password";
+import { requireApiAuth } from "@/server/auth/rbac";
+import { writeAuditLog } from "@/server/modules/audit";
+
+export const dynamic = "force-dynamic";
+
+const createUserSchema = z.object({
+  name: z.string().min(2).max(120),
+  email: z.string().trim().email().max(180),
+  username: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,39}$/,
+    "Username must be 3–40 letters, numbers, dots, underscores or hyphens. Start with a letter or number.").optional(),
+  phone: z.string().optional().nullable(),
+  role: z.enum([
+    "ADMIN",
+    "SUPERVISOR",
+    "TELECALLER",
+    "COUNSELLOR",
+    "MARKETING",
+    "AUDITOR",
+  ]),
+  teamId: z.string().uuid().optional().nullable(),
+  reportingToId:z.string().uuid().nullable().optional(),
+  maxActiveLeads: z.number().int().min(0).max(5000).default(100),
+  preferredLanguages: z.array(z.string().min(2)).default(["Telugu", "English"]),
+  temporaryPassword: z.string().min(8).optional(),
+});
+
+const patchUserSchema = z.object({
+  userId: z.string().uuid(),
+  isActive: z.boolean().optional(),
+  role: z
+    .enum([
+      "SUPER_ADMIN",
+      "ADMIN",
+      "SUPERVISOR",
+      "TELECALLER",
+      "COUNSELLOR",
+      "MARKETING",
+      "AUDITOR",
+    ])
+    .optional(),
+  reportingToId:z.string().uuid().nullable().optional(),
+  maxActiveLeads: z.number().int().min(0).max(5000).optional(),
+});
+
+export async function GET(request: Request) {
+  const auth = await requireApiAuth(request);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  // Non-admins get only basic active agent directory (for assignment dropdowns & filters)
+  const canManage = auth.actor.role === "SUPER_ADMIN" || auth.actor.role === "ADMIN";
+  const canInspectDirectory = canManage || auth.actor.role === "SUPERVISOR";
+  const teamScope = auth.actor.role === "SUPERVISOR" ? {teamId: {in: [...auth.actor.teamIds, ...auth.actor.ledTeamIds]}} : undefined;
+  const users = await prisma.user.findMany({
+    where: teamScope ? {teamMemberships: {some: teamScope}} : canInspectDirectory ? undefined : { isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: canInspectDirectory,
+      identities: canManage ? { where: { provider: "PASSWORD" }, select: { providerUserId: true } } : false,
+      phoneE164: canManage, reportingToId:canManage,
+      role: true,
+      isActive: true,
+      mustChangePassword: canManage,
+      maxActiveLeads: canInspectDirectory,
+      preferredLanguages: true,
+      lastLoginAt: canManage,
+      teamMemberships: {
+        where: teamScope,
+        select: { team: { select: { id: true, name: true, isActive: true, leadUserId:canManage } } },
+      },
+      _count: canInspectDirectory
+        ? {
+            select: {
+              assignedLeads: { where: { isDnc: false, stage: {notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"]} } },
+              sessions: { where: { revokedAt: null, expiresAt: { gt: new Date() } } },
+            },
+          }
+        : undefined,
+    },
+    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+  });
+
+  return NextResponse.json({ users: users.map(({ identities, ...user }) => ({
+    ...user, username: identities?.find(identity => !identity.providerUserId.includes("@"))?.providerUserId,
+  })) });
+}
+
+async function validManager(role:string,id?:string|null){
+  if(!id)return true;
+  const expected=role==="TELECALLER"?"SUPERVISOR":role==="SUPERVISOR"?"ADMIN":null;
+  return !!expected && !!await prisma.user.findFirst({where:{id,role:expected,isActive:true}});
+}
+const invalidManager=()=>NextResponse.json({message:"Select an active manager of the appropriate role."},{status:400});
+
+export async function POST(request: Request) {
+  if (singleMode()) return NextResponse.json({ error: "DISABLED" }, { status: 404 });
+  const auth = await requireApiAuth(request, { permission: "users:manage" });
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const body = await request.json().catch(() => null);
+  const parsed = createUserSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid user data" },
+      { status: 400 },
+    );
+  }
+
+  if(!await validManager(parsed.data.role,parsed.data.reportingToId))return invalidManager();
+  const email = parsed.data.email.trim().toLowerCase();
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    return NextResponse.json(
+      { error: "EMAIL_EXISTS", message: "A staff account with this email already exists" },
+      { status: 409 },
+    );
+  }
+
+  const phoneNorm = parsed.data.phone ? normalizeIndianPhone(parsed.data.phone) : null;
+  if (phoneNorm && !phoneNorm.valid) {
+    return NextResponse.json(
+      { error: "INVALID_PHONE", message: phoneNorm.error ?? "Invalid phone" },
+      { status: 400 },
+    );
+  }
+
+  const tempPassword = parsed.data.temporaryPassword || generateTemporaryPassword();
+  const passwordHash = await hashPassword(tempPassword);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        name: parsed.data.name.trim(),
+        email,
+        phoneE164: phoneNorm?.e164 ?? null,
+        passwordHash,
+        reportingToId:parsed.data.reportingToId,
+        role: parsed.data.role,
+        isActive: true,
+        mustChangePassword: true,
+        maxActiveLeads: parsed.data.maxActiveLeads,
+        preferredLanguages: parsed.data.preferredLanguages,
+        createdById: auth.actor.id,
+        identities: {
+          create: {
+            provider: "PASSWORD",
+            providerUserId: parsed.data.username ?? email,
+            emailVerified: false,
+          },
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        mustChangePassword: true,
+      },
+    });
+
+    if (parsed.data.teamId) {
+      await tx.teamMember.create({
+        data: { teamId: parsed.data.teamId, userId: user.id },
+      });
+    }
+
+    await writeAuditLog(
+      {
+        actorId: auth.actor.id,
+        action: "USER_PROVISIONED",
+        entityType: "User",
+        entityId: user.id,
+        summary: `Admin created staff account ${user.email} (${user.role})`,
+      },
+      tx,
+    );
+
+    return user;
+  }).catch(error => {
+    if (error?.code === "P2002") return null;
+    throw error;
+  });
+  if (!created) return NextResponse.json({ error: "IDENTITY_EXISTS",
+    message: "That email or username is already in use." }, { status: 409 });
+
+  return NextResponse.json(
+    {
+      user: created,
+      temporaryPassword: tempPassword,
+      notice: "Share this temporary password securely. Staff must change it on first login.",
+    },
+    { status: 201 },
+  );
+}
+
+export async function PATCH(request: Request) {
+  if (singleMode()) return NextResponse.json({ error: "DISABLED" }, { status: 404 });
+  const auth = await requireApiAuth(request, { permission: "users:manage" });
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const body = await request.json().catch(() => null);
+  const parsed = patchUserSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "Invalid update payload" },
+      { status: 400 },
+    );
+  }
+
+  if (parsed.data.role === "SUPER_ADMIN" && auth.actor.role !== "SUPER_ADMIN") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "Only Super Admin can assign SUPER_ADMIN role" },
+      { status: 403 },
+    );
+  }
+
+  const targetUser = await prisma.user.findUnique({
+    where: { id: parsed.data.userId },
+    select: { id: true, role: true },
+  });
+  if (!targetUser) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "User not found" }, { status: 404 });
+  }
+  if (targetUser.id === auth.actor.id && (parsed.data.isActive === false ||
+      (parsed.data.role && parsed.data.role !== targetUser.role))) {
+    return NextResponse.json({ message: "You cannot disable yourself or change your own role." }, { status: 403 });
+  }
+  if (targetUser.role === "SUPER_ADMIN" && auth.actor.role !== "SUPER_ADMIN") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "Only Super Admin can modify a Super Admin account" },
+      { status: 403 },
+    );
+  }
+
+  if(parsed.data.reportingToId===parsed.data.userId ||
+    !await validManager(parsed.data.role??targetUser.role,parsed.data.reportingToId))return invalidManager();
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { id: parsed.data.userId },
+      data: {
+        reportingToId:parsed.data.reportingToId!==undefined ? parsed.data.reportingToId :
+          parsed.data.role && parsed.data.role!==targetUser.role ? null : undefined,
+        ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
+        ...(parsed.data.role !== undefined ? { role: parsed.data.role } : {}),
+        ...(parsed.data.maxActiveLeads !== undefined
+          ? { maxActiveLeads: parsed.data.maxActiveLeads }
+          : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        maxActiveLeads: true,
+      },
+    });
+
+    if (parsed.data.isActive === false) {
+      await tx.userSession.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    await writeAuditLog(
+      {
+        actorId: auth.actor.id,
+        action: "USER_UPDATED",
+        entityType: "User",
+        entityId: user.id,
+        summary: `Updated staff account ${user.email} (active=${user.isActive}, role=${user.role})`,
+      },
+      tx,
+    );
+
+    return user;
+  });
+
+  return NextResponse.json({ user: updated });
+}

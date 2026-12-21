@@ -1,0 +1,27 @@
+[Unit]
+Description=Rachakonda CRM (PM2)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=rscrm
+Group=rscrm
+WorkingDirectory=/srv/rscrm/app
+Environment=HOME=/srv/rscrm
+Environment=PATH=/srv/rscrm/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PM2_HOME=/srv/rscrm/.pm2
+ExecStart=/srv/rscrm/tools/node_modules/.bin/pm2-runtime start /srv/rscrm/app/ops/crm/ecosystem.config.js
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+CPUWeight=25
+IOWeight=25
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
