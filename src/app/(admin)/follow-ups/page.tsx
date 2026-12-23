@@ -222,10 +222,10 @@ export default function FollowUpsPage() {
       </div>
 
       {rescheduleTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
           <form
             onSubmit={handleReschedule}
-            className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl"
+            className="max-h-[86dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] shadow-xl"
           >
             <div className="flex items-center gap-2">
               <CalendarClock className="h-5 w-5 text-blue-700" />

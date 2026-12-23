@@ -84,7 +84,7 @@ function getNavGroupsForRole(role: UserRole): NavGroup[] {
     group("Admissions", register, visits, fees),
   ];
   if (role === "SUPERVISOR") return [
-    group("Dashboard", team, activity), group("Team leads", leads, assign, urgent),
+    group("Dashboard", team, item("/workspace","My day",Headphones), activity), group("Team leads", leads, assign, urgent),
     group("My team", item("/teams", "Team & callers", Users)),
     group("Calls", item("/dialer","Dialer",PhoneCall), calls, follow), group("Admissions", register, visits, fees), group("Reports", reports, eod),
   ];

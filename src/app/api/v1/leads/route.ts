@@ -31,6 +31,8 @@ const createLeadSchema = z.object({
   academicCycle: z.string().max(60).optional().nullable(),
   learningMode: z.enum(["ONLINE", "OFFLINE", "HYBRID", "UNDECIDED"]).optional().default("UNDECIDED"),
   city: z.string().max(100).optional().nullable(),
+  district: z.string().max(100).optional().nullable(),
+  assignedAgentId: z.string().uuid().optional().nullable(),
   preferredLanguage: z.string().max(40).optional().default("Telugu"),
   preferredCentre: z.string().max(100).optional().nullable(),
   sourceCode: z.string().max(60).optional(),
@@ -280,6 +282,27 @@ export async function POST(request: Request) {
 
   const leadCode = `LEAD-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
+  // Auto-scope manually created leads to Supervisor's team & allow optional direct assignment
+  const actorTeams = Array.from(new Set([...auth.actor.ledTeamIds, ...auth.actor.teamIds]));
+  let initialTeamId: string | null = auth.actor.role === "SUPERVISOR" ? (actorTeams[0] ?? null) : null;
+  let initialAgentId: string | null = null;
+  if (parsed.data.assignedAgentId && ["SUPER_ADMIN", "ADMIN", "SUPERVISOR"].includes(auth.actor.role)) {
+    const target = await prisma.user.findFirst({
+      where: {
+        id: parsed.data.assignedAgentId,
+        isActive: true,
+        ...(auth.actor.role === "SUPERVISOR" && actorTeams.length > 0
+          ? { OR: [{ id: auth.actor.id }, { teamMemberships: { some: { teamId: { in: actorTeams } } } }] }
+          : {}),
+      },
+      select: { id: true, teamMemberships: { take: 1, select: { teamId: true } } },
+    });
+    if (target) {
+      initialAgentId = target.id;
+      initialTeamId = initialTeamId ?? target.teamMemberships[0]?.teamId ?? null;
+    }
+  }
+
   const created = await prisma.$transaction(async (tx) => {
     const lead = await tx.lead.create({
       data: {
@@ -296,10 +319,15 @@ export async function POST(request: Request) {
         academicCycle: parsed.data.academicCycle ?? null,
         learningMode: parsed.data.learningMode,
         city: parsed.data.city?.trim() || null,
+        district: parsed.data.district?.trim() || null,
         preferredLanguage: parsed.data.preferredLanguage,
         preferredCentre: parsed.data.preferredCentre?.trim() || null,
         sourceId: source?.id ?? null,
         campaignName: parsed.data.campaignName?.trim() || null,
+        assignedTeamId: initialTeamId,
+        assignedAgentId: initialAgentId,
+        assignedAt: initialAgentId ? new Date() : null,
+        stage: initialAgentId ? "ASSIGNED" : "NEW",
         allowCall: parsed.data.allowCall,
         allowWhatsapp: parsed.data.allowWhatsapp,
         allowEmail: parsed.data.allowEmail,
@@ -313,6 +341,19 @@ export async function POST(request: Request) {
         assignedAgent: { select: { id: true, name: true } },
       },
     });
+
+    if (initialAgentId) {
+      await tx.leadAssignment.create({
+        data: {
+          leadId: lead.id,
+          fromAgentId: null,
+          toAgentId: initialAgentId,
+          assignedById: auth.actor.id,
+          mode: "MANUAL",
+          reason: "Assigned during manual lead creation",
+        },
+      });
+    }
 
     await writeAuditLog(
       {

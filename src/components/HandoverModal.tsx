@@ -148,7 +148,7 @@ export function HandoverButton({
         typeof document !== "undefined" &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]"
             onClick={() => !submitting && setOpen(false)}
           >
             <div

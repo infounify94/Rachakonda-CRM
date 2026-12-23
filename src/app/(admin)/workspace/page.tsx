@@ -308,14 +308,30 @@ export default function WorkspacePage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
-            My day
+            My day{data.agent.role === "SUPERVISOR" ? " · Team Lead" : ""}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {data.agent.name} · {data.today.assignedActive} active students assigned
+            {data.agent.name} · {data.today.assignedActive} active students {data.agent.role === "SUPERVISOR" ? "in team view" : "assigned"}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {data.agent.role === "SUPERVISOR" && (
+            <>
+              <Link
+                href="/team-lead"
+                className="inline-flex h-8 items-center rounded-lg border border-blue-300 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+              >
+                Team desk
+              </Link>
+              <Link
+                href="/assignments"
+                className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                Assign
+              </Link>
+            </>
+          )}
           <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
             {(
               [
@@ -470,6 +486,24 @@ export default function WorkspacePage() {
                 >
                   <CalendarClock className="h-4 w-4" />
                   {data.today.pendingFollowUps}
+                </Link>
+              </div>
+            </div>
+          ) : data.agent.role !== "TELECALLER" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200">
+              <span>All leads in view have outcomes logged.</span>
+              <div className="flex gap-2">
+                <Link
+                  href="/team-lead"
+                  className="inline-flex h-10 items-center rounded-xl bg-emerald-500 px-4 font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Team Desk &amp; Assign
+                </Link>
+                <Link
+                  href="/assignments"
+                  className="inline-flex h-10 items-center rounded-xl border border-white/20 bg-white/10 px-4 font-semibold text-white hover:bg-white/20"
+                >
+                  All Pools
                 </Link>
               </div>
             </div>

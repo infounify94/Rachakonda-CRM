@@ -355,10 +355,10 @@ function UrgentLeadsContent() {
 
       {/* TL / Admin Coaching Note Modal */}
       {coachTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
           <form
             onSubmit={submitCoachingNote}
-            className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+            className="max-h-[86dvh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-2xl"
           >
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Guide Caller — {coachTarget.studentName}

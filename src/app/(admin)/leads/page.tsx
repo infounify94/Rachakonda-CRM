@@ -178,6 +178,8 @@ function LeadsContent() {
     courseId: "",
     examYear: "2027",
     city: "",
+    district: "",
+    assignedAgentId: "",
     preferredLanguage: "Telugu",
     learningMode: "OFFLINE",
     campaignName: "",
@@ -454,6 +456,8 @@ function LeadsContent() {
           courseId: formState.courseId || null,
           examYear: formState.examYear ? Number(formState.examYear) : null,
           city: formState.city || null,
+          district: formState.district || null,
+          assignedAgentId: formState.assignedAgentId || null,
           preferredLanguage: formState.preferredLanguage,
           learningMode: formState.learningMode,
           campaignName: formState.campaignName || null,
@@ -470,6 +474,8 @@ function LeadsContent() {
         courseId: "",
         examYear: "2027",
         city: "",
+        district: "",
+        assignedAgentId: "",
         preferredLanguage: "Telugu",
         learningMode: "OFFLINE",
         campaignName: "",
@@ -1376,8 +1382,8 @@ function LeadsContent() {
 
       {/* Save View Modal */}
       {showSaveViewModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
+          <div className="max-h-[86dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-2xl">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Save Current Filter View</h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Adds a quick chip above your leads table for one-click filtering.
@@ -1410,22 +1416,41 @@ function LeadsContent() {
         </div>
       )}
 
-      {/* Add Lead Modal */}
+      {/* Add Lead Modal — Scrollable body + sticky Save footer so mobile keyboard never hides buttons */}
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Add Student Enquiry</h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Phone duplicates are automatically detected and merged without overwriting existing data.
-            </p>
-
-            {saveError && (
-              <div className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950 dark:text-rose-200">
-                {saveError}
+        <div
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 p-2 sm:items-center sm:p-4 backdrop-blur-[1px]"
+          onClick={() => !saving && setShowAdd(false)}
+        >
+          <form
+            onSubmit={handleCreateLead}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[86dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-default)] px-5 py-3.5">
+              <div>
+                <h2 className="text-base font-bold">Add Student Enquiry</h2>
+                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Duplicates by phone are automatically merged safely.
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                aria-label="Close add student form"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
-            <form onSubmit={handleCreateLead} className="mt-4 space-y-3">
+            <div className="space-y-3 overflow-y-auto px-5 py-4">
+              {saveError && (
+                <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950 dark:text-rose-200">
+                  {saveError}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -1435,7 +1460,7 @@ function LeadsContent() {
                     required
                     value={formState.studentName}
                     onChange={(e) => setFormState({ ...formState, studentName: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
                 <div>
@@ -1445,7 +1470,7 @@ function LeadsContent() {
                   <input
                     value={formState.guardianName}
                     onChange={(e) => setFormState({ ...formState, guardianName: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
               </div>
@@ -1457,10 +1482,11 @@ function LeadsContent() {
                   </label>
                   <input
                     required
+                    inputMode="tel"
                     value={formState.primaryPhone}
                     onChange={(e) => setFormState({ ...formState, primaryPhone: e.target.value })}
                     placeholder="9876543210"
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
                 <div>
@@ -1468,15 +1494,16 @@ function LeadsContent() {
                     Guardian Phone
                   </label>
                   <input
+                    inputMode="tel"
                     value={formState.guardianPhone}
                     onChange={(e) => setFormState({ ...formState, guardianPhone: e.target.value })}
                     placeholder="9876543211"
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                     Course
@@ -1508,21 +1535,7 @@ function LeadsContent() {
                     <option value="Hindi">Hindi</option>
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    City
-                  </label>
-                  <input
-                    value={formState.city}
-                    onChange={(e) => setFormState({ ...formState, city: e.target.value })}
-                    placeholder="Hyderabad"
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
+                <div className="col-span-2 sm:col-span-1">
                   <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                     Exam Year
                   </label>
@@ -1530,20 +1543,66 @@ function LeadsContent() {
                     type="number"
                     value={formState.examYear}
                     onChange={(e) => setFormState({ ...formState, examYear: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    District
+                  </label>
+                  <input
+                    value={formState.district}
+                    onChange={(e) => setFormState({ ...formState, district: e.target.value })}
+                    placeholder="e.g. Karimnagar"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Campaign Name
+                    City / Town
                   </label>
                   <input
-                    value={formState.campaignName}
-                    onChange={(e) => setFormState({ ...formState, campaignName: e.target.value })}
-                    placeholder="NEET-Summer-2027"
-                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    value={formState.city}
+                    onChange={(e) => setFormState({ ...formState, city: e.target.value })}
+                    placeholder="Hyderabad"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
+              </div>
+
+              {["SUPER_ADMIN", "ADMIN", "SUPERVISOR"].includes(actorRole) && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Assign To (Optional)
+                  </label>
+                  <select
+                    value={formState.assignedAgentId}
+                    onChange={(e) => setFormState({ ...formState, assignedAgentId: e.target.value })}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">Keep Unassigned (Team Reserve)</option>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.role === "SUPERVISOR" ? "Team Lead" : a.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Campaign Name
+                </label>
+                <input
+                  value={formState.campaignName}
+                  onChange={(e) => setFormState({ ...formState, campaignName: e.target.value })}
+                  placeholder="NEET-Summer-2027"
+                  className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
               </div>
 
               <div>
@@ -1554,28 +1613,30 @@ function LeadsContent() {
                   rows={2}
                   value={formState.notes}
                   onChange={(e) => setFormState({ ...formState, notes: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
+            </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAdd(false)}
-                  className="h-9 rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="h-9 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
-                >
-                  {saving ? "Saving..." : "Save Lead"}
-                </button>
-              </div>
-            </form>
-          </div>
+            {/* Sticky Footer — Always Visible Above Mobile Bottom Bar / Keyboard */}
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setShowAdd(false)}
+                className="h-10 rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="h-10 rounded-lg bg-[var(--brand-primary)] px-5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save Lead"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

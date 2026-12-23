@@ -15,20 +15,29 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
-import { formatEnumLabel, OBJECTION_TAG_OPTIONS } from "@/lib/crm-constants";
+import { formatDurationCompact } from "@/lib/android-timing";
+import { formatEnumLabel, OBJECTION_TAG_OPTIONS, ROLE_LABELS } from "@/lib/crm-constants";
+import { formatIstDateInput } from "@/lib/date-ist";
 import { useUi } from "@/components/providers/UiProvider";
 import { Badge } from "@/components/ui/Badge";
 import { HandoverButton } from "@/components/HandoverModal";
+import { QuickAssignButton } from "@/components/QuickAssignModal";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
+import type { UserRole } from "@prisma/client";
 
 interface TeamLeadData {
   reportDate: string;
+  reportToDate?: string;
+  spanDays?: number;
   teams: { id: string; name: string }[];
+  assignableCallers?: { id: string; name: string; role: string }[];
   summary: {
     admissionsToday: number;
     callerCount: number;
     callsToday: number;
     connectedToday: number;
+    talkSeconds?: number;
+    ringingSeconds?: number;
     visitsToday: number;
     pendingFeePreChecks: number;
     overdueCallbacksCount: number;
@@ -45,6 +54,10 @@ interface TeamLeadData {
     connectedToday: number;
     connectRatePct: number;
     interestedToday: number;
+    talkSeconds?: number;
+    ringingSeconds?: number;
+    avgTalkSeconds?: number;
+    autoLogPct?: number;
     lockedPendingLeads: number;
     untouched?: number;
     warm?: number;
@@ -61,8 +74,12 @@ interface TeamLeadData {
     courseCode: string | null;
     isUrgent: boolean;
     agentName: string;
+    agentRole?: UserRole;
     connectivity: string | null;
     interest: string | null;
+    talkSeconds?: number;
+    ringingSeconds?: number;
+    timingSource?: string;
     objectionTags: string[];
     notes: string | null;
     startedAt: string;
@@ -103,19 +120,29 @@ export default function TeamLeadDashboardPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [eodNotes, setEodNotes] = useState("");
   const [submittingEod, setSubmittingEod] = useState(false);
+  const [range, setRange] = useState<"today" | "yesterday" | "7d" | "30d">("today");
+
+  const getRangeDates = (r: "today" | "yesterday" | "7d" | "30d") => {
+    const shift = (daysAgo: number) => formatIstDateInput(new Date(Date.now() - daysAgo * 86_400_000));
+    if (r === "yesterday") return { from: shift(1), to: shift(1) };
+    if (r === "7d") return { from: shift(6), to: shift(0) };
+    if (r === "30d") return { from: shift(29), to: shift(0) };
+    return { from: shift(0), to: shift(0) };
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<TeamLeadData>("/api/v1/team-lead");
+      const { from, to } = getRangeDates(range);
+      const res = await apiFetch<TeamLeadData>(`/api/v1/team-lead?from=${from}&to=${to}`);
       setData(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load Team Lead desk");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [range]);
 
   useEffect(() => {
     load();
@@ -202,19 +229,45 @@ export default function TeamLeadDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 text-[11px] font-semibold">
+            {(
+              [
+                { id: "today", label: "Today" },
+                { id: "yesterday", label: "Yesterday" },
+                { id: "7d", label: "7d" },
+                { id: "30d", label: "30d" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`rounded-lg px-2.5 py-1.5 transition-colors ${
+                  range === opt.id ? "bg-blue-600 text-white" : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <QuickAssignButton
+            callers={data.assignableCallers ?? data.callers.filter((c) => ["TELECALLER", "COUNSELLOR"].includes(c.role))}
+            onDone={load}
+            label="Assign Leads"
+          />
           <Link
             href="/follow-ups?bucket=overdue"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700"
           >
             <Flame className="h-3.5 w-3.5" />
-            Overdue callbacks ({s.overdueCallbacksCount})
+            Overdue ({s.overdueCallbacksCount})
           </Link>
           <Link
             href="/assignments"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
             <GitBranch className="h-3.5 w-3.5" />
-            Quick Reassign
+            All Pools
           </Link>
           <button
             type="button"
@@ -232,9 +285,9 @@ export default function TeamLeadDashboardPage() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Link href="/admissions?days=1"><StatTile label="Admissions today" value={s.admissionsToday} tone="emerald" /></Link>
         <StatTile
-          label="Calls logged"
+          label={range === "today" ? "Calls today" : `Calls (${range})`}
           value={s.callsToday}
-          sub={`${s.connectedToday} connected`}
+          sub={`${s.connectedToday} connected · ${formatDurationCompact(s.talkSeconds ?? 0)} talk`}
           tone="blue"
         />
         <StatTile
@@ -242,8 +295,8 @@ export default function TeamLeadDashboardPage() {
           value={s.overdueCallbacksCount}
           tone={s.overdueCallbacksCount > 0 ? "rose" : "emerald"}
         />
-        <StatTile label="Visits Today" value={s.visitsToday} tone="emerald" />
-        <StatTile label="Payment reviews" value={s.pendingFeePreChecks} tone="amber" />
+        <StatTile label="Talk Time" value={formatDurationCompact(s.talkSeconds ?? 0)} sub={(s.ringingSeconds ?? 0) > 0 ? `${formatDurationCompact(s.ringingSeconds ?? 0)} ring excl.` : "Excludes ringing"} tone="emerald" />
+        <StatTile label="Payment reviews" value={s.pendingFeePreChecks} sub={`${s.visitsToday} visits`} tone="amber" />
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -291,16 +344,16 @@ export default function TeamLeadDashboardPage() {
                       <div className="text-[10px] text-slate-500">Calls</div>
                     </div>
                     <div>
-                      <div className="font-bold tabular-nums">{c.connectRatePct}%</div>
-                      <div className="text-[10px] text-slate-500">Conn</div>
+                      <div className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{formatDurationCompact(c.talkSeconds ?? 0)}</div>
+                      <div className="text-[10px] text-slate-500">Talk</div>
                     </div>
                     <div>
                       <div className="font-bold tabular-nums">{c.lockedPendingLeads}</div>
                       <div className="text-[10px] text-slate-500">Open</div>
                     </div>
                     <div>
-                      <div className="font-bold tabular-nums text-emerald-600">{c.admissionsToday}</div>
-                      <div className="text-[10px] text-slate-500">Admit</div>
+                      <div className="font-bold tabular-nums">{c.connectRatePct}%</div>
+                      <div className="text-[10px] text-slate-500">Conn</div>
                     </div>
                   </div>
 
@@ -310,8 +363,18 @@ export default function TeamLeadDashboardPage() {
                       {(c.warm ?? 0) > 0 && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">{c.warm} warm</span>}
                       {(c.overdue ?? 0) > 0 && <span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">{c.overdue} overdue</span>}
                     </div>
-                    <div className="flex gap-1.5">
-                      {c.lockedPendingLeads > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {["TELECALLER", "COUNSELLOR"].includes(c.role) && (
+                        <QuickAssignButton
+                          targetAgentId={c.id}
+                          targetAgentName={c.name}
+                          callers={data.assignableCallers ?? data.callers.filter((x) => ["TELECALLER", "COUNSELLOR"].includes(x.role))}
+                          onDone={load}
+                          label="Assign"
+                          compact
+                        />
+                      )}
+                      {c.lockedPendingLeads > 0 && ["TELECALLER", "COUNSELLOR"].includes(c.role) && (
                         <HandoverButton
                           agentId={c.id}
                           agentName={c.name}
@@ -344,12 +407,11 @@ export default function TeamLeadDashboardPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
                   <tr>
-                    <th className="px-4 py-2.5">Telecaller</th>
+                    <th className="px-4 py-2.5">Caller</th>
                     <th className="px-3 py-2.5">Status</th>
                     <th className="px-3 py-2.5 text-right whitespace-nowrap">Calls</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Conn. %</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Talk</th>
                     <th className="px-3 py-2.5 text-right whitespace-nowrap">Queue</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Adm.</th>
                     <th className="px-4 py-2.5 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -359,10 +421,15 @@ export default function TeamLeadDashboardPage() {
                       <td className="px-4 py-2.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</span>
+                          {c.role !== "TELECALLER" && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {ROLE_LABELS[c.role as UserRole]}
+                            </span>
+                          )}
                           {c.idleWithWork && <Badge tone="danger">Idle</Badge>}
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          {c.interestedToday} interested · {c.eodSubmitted ? "EOD Done" : "EOD Pending"}
+                          {c.connectedToday} conn ({c.connectRatePct}%) · {c.interestedToday} int. · {c.eodSubmitted ? "EOD Done" : "EOD Pending"}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
@@ -381,7 +448,10 @@ export default function TeamLeadDashboardPage() {
                       <td className="px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap">
                         <Link className="text-blue-500 hover:underline" href={`/calls?agentId=${c.id}`}>{c.callsToday} / {c.dailyCallTarget}</Link>
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{c.connectRatePct}%</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <div className="font-semibold text-emerald-700 dark:text-emerald-400">{formatDurationCompact(c.talkSeconds ?? 0)}</div>
+                        {(c.ringingSeconds ?? 0) > 0 && <div className="text-[10px] text-slate-500">{formatDurationCompact(c.ringingSeconds ?? 0)} ring</div>}
+                      </td>
                       <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
                         <div className="font-semibold">{c.lockedPendingLeads}</div>
                         <div className="text-[10px] text-slate-500">
@@ -390,12 +460,19 @@ export default function TeamLeadDashboardPage() {
                           {(c.overdue ?? 0) > 0 ? ` · ${c.overdue}!` : ""}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                        <Link className="font-semibold text-emerald-600 hover:underline" href={`/admissions?days=1&owner=${c.id}`}>{c.admissionsToday}</Link>
-                      </td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {c.lockedPendingLeads > 0 && (
+                          {["TELECALLER", "COUNSELLOR"].includes(c.role) && (
+                            <QuickAssignButton
+                              targetAgentId={c.id}
+                              targetAgentName={c.name}
+                              callers={data.assignableCallers ?? data.callers.filter((x) => ["TELECALLER", "COUNSELLOR"].includes(x.role))}
+                              onDone={load}
+                              label="Assign"
+                              compact
+                            />
+                          )}
+                          {c.lockedPendingLeads > 0 && ["TELECALLER", "COUNSELLOR"].includes(c.role) && (
                             <HandoverButton
                               agentId={c.id}
                               agentName={c.name}
@@ -578,9 +655,14 @@ export default function TeamLeadDashboardPage() {
                         ))}
                       </div>
                     )}
-                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
-                      <span>Caller: {item.agentName}</span>
-                      <span>{new Date(item.startedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span>
+                        <strong>{item.agentName}</strong>
+                        {(item.talkSeconds ?? 0) > 0 ? ` · Talk ${formatDurationCompact(item.talkSeconds ?? 0)}` : ""}
+                        {(item.ringingSeconds ?? 0) > 0 ? ` (${formatDurationCompact(item.ringingSeconds ?? 0)} ring excl.)` : ""}
+                        {item.timingSource === "ANDROID_LOG" ? " · Android" : ""}
+                      </span>
+                      <span>{new Date(item.startedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
                   </Link>
                 ))}

@@ -7,6 +7,7 @@ import { apiFetch, ApiError } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
 import { HandoverButton } from "@/components/HandoverModal";
+import { QuickAssignButton } from "@/components/QuickAssignModal";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 interface QueueBreakdown {
@@ -418,6 +419,16 @@ export default function TeamsPage() {
                     )}
 
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {(isAdmin || isSupervisor) && ["TELECALLER", "COUNSELLOR"].includes(u.role) && (
+                        <QuickAssignButton
+                          targetAgentId={u.id}
+                          targetAgentName={u.name}
+                          callers={users.filter((x) => x.isActive && ["TELECALLER", "COUNSELLOR"].includes(x.role))}
+                          onDone={loadData}
+                          label="Assign"
+                          compact
+                        />
+                      )}
                       {canHandover && (
                         <HandoverButton
                           agentId={u.id}
@@ -562,6 +573,16 @@ export default function TeamsPage() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex flex-wrap justify-end gap-1.5">
+                            {(isAdmin || isSupervisor) && ["TELECALLER", "COUNSELLOR"].includes(u.role) && (
+                              <QuickAssignButton
+                                targetAgentId={u.id}
+                                targetAgentName={u.name}
+                                callers={users.filter((x) => x.isActive && ["TELECALLER", "COUNSELLOR"].includes(x.role))}
+                                onDone={loadData}
+                                label="Assign"
+                                compact
+                              />
+                            )}
                             {canHandover && (
                               <HandoverButton
                                 agentId={u.id}
@@ -720,17 +741,18 @@ export default function TeamsPage() {
 
       {/* Create Staff Modal */}
       {showCreateUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
           <form
             onSubmit={handleCreateUser}
-            className="w-full max-w-md space-y-3 rounded-xl bg-white p-6 shadow-xl"
+            className="flex max-h-[86dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xl"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900">Create Staff Account</h2>
-              <button type="button" onClick={() => setShowCreateUser(false)} className="text-slate-400 hover:text-slate-600">
+            <div className="flex items-center justify-between border-b border-[var(--border-default)] px-5 py-3.5">
+              <h2 className="text-base font-semibold">Create Staff Account</h2>
+              <button type="button" onClick={() => setShowCreateUser(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className="space-y-3 overflow-y-auto px-5 py-4">
             <p className="text-xs text-slate-500">
               Enter a temporary password below or leave blank to auto-generate one. Staff must change it on first login.
             </p>
@@ -837,7 +859,8 @@ export default function TeamsPage() {
                 ))}
               </select>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--border-default)] px-5 py-3">
               <button
                 type="button"
                 onClick={() => setShowCreateUser(false)}
@@ -859,10 +882,10 @@ export default function TeamsPage() {
 
       {/* Set / Reset Password Modal */}
       {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
           <form
             onSubmit={handleConfirmResetPassword}
-            className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl"
+            className="max-h-[86dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Set / Reset Password</h2>
@@ -908,8 +931,8 @@ export default function TeamsPage() {
 
       {/* Issued Credential Modal with Copy Buttons */}
       {issuedCred && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-amber-300 bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
+          <div className="max-h-[86dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-amber-300 bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">{issuedCred.title}</h2>
