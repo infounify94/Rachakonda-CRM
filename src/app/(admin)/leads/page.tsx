@@ -1,4 +1,5 @@
 "use client";
+import { isAndroidCrm } from "@/lib/android-timing";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -1115,6 +1116,12 @@ function LeadsContent() {
                         href={`/dialer?student=${lead.id}&filters=${encodeURIComponent(searchParams.toString())}`}>Log call</Link>
                       <a
                         href={dialHref}
+                        onClick={e=>{
+                          if(isAndroidCrm()){
+                            e.preventDefault();
+                            router.push(`/dialer?student=${lead.id}&filters=${encodeURIComponent(searchParams.toString())}`);
+                          }
+                        }}
                         aria-label={`Call ${lead.studentName}`}
                         className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-white shadow-xs active:bg-emerald-700"
                       >

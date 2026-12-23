@@ -38,6 +38,8 @@ export const dispositionSchema = z.object({
     .nullable(),
   whoSpoke: z.enum(["STUDENT", "PARENT_GUARDIAN", "BOTH", "OTHER", "UNKNOWN"]).optional(),
   allowPriorInterest: z.boolean().optional().default(false),
+  timingSource: z.literal("ANDROID_LOG").optional(),
+  reportedEnd: z.string().datetime({ offset:true }).optional(),
   reportedStart: z.string().datetime({ offset:true }).optional(),
   connectedDurationSeconds: z.number().int().min(0).max(14400).optional(),
   objectionTags: z.array(z.string().max(40)).max(6).optional().default([]),
@@ -64,7 +66,7 @@ export async function saveOutcome(
         whoSpoke: validation.whoSpoke,
         callStatus:
           validation.connectivityDisposition === "CONNECTED" ? "COMPLETED" : "MISSED",
-        endedAt: call.endedAt ?? new Date(),
+        endedAt: call.provider==="manual" && input.timingSource==="ANDROID_LOG" ? call.endedAt : call.endedAt ?? new Date(),
         connectedDurationSeconds: durationToStore,
         objectionTags: input.objectionTags,
         agentNotes: input.agentNotes?.trim() || call.agentNotes,

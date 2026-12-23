@@ -1,3 +1,4 @@
+import { validTiming } from "@/lib/android-timing";
 import { dispositionSchema, saveOutcome } from "@/server/modules/calls/save-outcome";
 import { validateDispositionOutcome } from "@/server/modules/calls/disposition";
 import crypto from "node:crypto";
@@ -73,6 +74,15 @@ export async function POST(
   }
 
   const reportedStart = outcome?.reportedStart ? new Date(outcome.reportedStart) : undefined;
+  const fromAndroid = outcome?.timingSource === "ANDROID_LOG";
+  const reportedEnd = outcome?.reportedEnd ? new Date(outcome.reportedEnd) : undefined;
+  if ((reportedEnd && !fromAndroid) || (fromAndroid && (
+      !reportedStart || outcome.connectedDurationSeconds === undefined ||
+      (outcome.connectivityDisposition !== "CONNECTED" && outcome.connectedDurationSeconds !== 0) ||
+      !validTiming({start:reportedStart.getTime(), end:reportedEnd?.getTime() ?? 0, seconds:outcome.connectedDurationSeconds})
+  ))) {
+    return NextResponse.json({error:"INVALID_TIME", message:"Check Android timing or enter the call manually."}, {status:400});
+  }
   if (reportedStart && (reportedStart.getTime() > Date.now() || reportedStart < lead.createdAt)) {
     return NextResponse.json({ error:"INVALID_TIME", message:"Call time must be between student creation and now." }, { status:400 });
   }
@@ -133,6 +143,9 @@ export async function POST(
         leadId: lead.id,
         agentId: auth.actor.id,
         startedAt: reportedStart,
+        endedAt: reportedEnd,
+        // Client-reported metadata only. Never treat it as carrier attestation.
+        rawProviderPayload: fromAndroid ? {timingSource:"ANDROID_LOG", observedEnd:!!reportedEnd} : undefined,
         connectedDurationSeconds: outcome?.connectivityDisposition === "CONNECTED" ? (outcome.connectedDurationSeconds ?? 0) : 0,
         provider: initResult.provider,
         providerCallRef: initResult.providerCallRef,

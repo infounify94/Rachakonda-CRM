@@ -14,6 +14,7 @@ export function PwaInstaller() {
   const help = useRef<HTMLDialogElement>(null);
   const [installed, setInstalled] = useState(false);
   useEffect(() => {
+    if (navigator.userAgent.includes("RachakondaAndroid/1")) {setInstalled(true);return;}
     const standalone = window.matchMedia("(display-mode: standalone)");
     const check = () => setInstalled(standalone.matches || !!(navigator as Navigator & {standalone?: boolean}).standalone);
     const done = () => setInstalled(true);

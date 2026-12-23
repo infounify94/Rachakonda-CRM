@@ -287,7 +287,7 @@ function CallList() {
         await loadQueue();
       }
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : "Failed to save disposition";
+      const msg = err instanceof Error ? err.message : "Failed to save disposition";
       setError(msg);
       showToast({ title: msg, tone: "error" });
     } finally {
@@ -475,7 +475,7 @@ function CallList() {
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <select
                     value={dialTarget}
-                    onChange={(e) => setDialTarget(e.target.value as "PRIMARY" | "GUARDIAN")}
+                    onChange={(e) => {timing.reset(); setDialTarget(e.target.value as "PRIMARY" | "GUARDIAN")}}
                     disabled={submitting}
                     aria-label="Choose number to dial"
                     className="h-11 min-w-0 appearance-none rounded-xl border border-slate-700 bg-slate-900 pl-3 pr-8 text-xs font-semibold text-white"
@@ -486,7 +486,7 @@ function CallList() {
                     )}
                   </select>
 
-                  <MobileCall number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+                  <MobileCall dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -836,7 +836,7 @@ function CallList() {
 
           {/* Mobile Sticky Thumb-Zone Bar (sits cleanly above bottom tab bar) */}
           <div className="dial-actions fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
-            <MobileCall number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+            <MobileCall dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
             <button
               type="submit" form="manual-outcome"
               disabled={submitting || !canSave}

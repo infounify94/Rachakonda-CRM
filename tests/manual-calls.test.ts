@@ -27,13 +27,13 @@ describe("manual mobile calls", () => {
     expect(studentFilters.reserve).toMatchObject({stage:"NEW",assignedAgentId:null,totalCallAttempts:0});
   });
 
-  function setup() {
+  function setup(endedAt:Date|null=null, connectedDurationSeconds=0) {
     const tx = {
       followUpTask: { updateMany: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
       callRecord: { update: vi.fn() }, lead: { update: vi.fn() },
     };
     const call = { id: "test", provider: "manual", isSandbox: false, startedAt: now,
-      connectedDurationSeconds: 0, leadId: "student", lead: { totalCallAttempts: 1, assignedAgentId: "agent" } };
+      endedAt, connectedDurationSeconds, leadId: "student", lead: { totalCallAttempts: 1, assignedAgentId: "agent" } };
     const save = (raw: unknown) => {
       const input = dispositionSchema.parse(raw);
       return saveOutcome(tx as unknown as Parameters<typeof saveOutcome>[0],
@@ -50,6 +50,14 @@ describe("manual mobile calls", () => {
       where: { leadId: "student", assignedToId: "agent", dueAt: { lte: now } }, data: { status: "COMPLETED" },
     });
     expect(tx.lead.update.mock.calls[0][0].data.nextFollowUpAt).toBeNull();
+  });
+
+  it.each([null, new Date(now.getTime()+110000)])("keeps the observed end separate from submission time (%s)",async endedAt=>{
+    const {tx,save}=setup(endedAt,90);
+    await save({connectivityDisposition:"CONNECTED", interestDisposition:"INTERESTED",
+      timingSource:"ANDROID_LOG",reportedStart:now.toISOString(),reportedEnd:endedAt?.toISOString(),
+      connectedDurationSeconds:90});
+    expect(tx.callRecord.update.mock.calls[0][0].data).toMatchObject({endedAt,connectedDurationSeconds:90});
   });
 
   it("schedules a retry after no answer", async () => {

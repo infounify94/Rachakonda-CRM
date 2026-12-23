@@ -20,6 +20,7 @@ export default async function AdminGroupLayout({ children }: { children: React.R
       actor={{
         id: actor.id,
         single: singleMode(),
+        androidRelease: /^[a-f0-9]{64}$/i.test(process.env.CRM_ANDROID_APK_SHA256 ?? ""),
         name: actor.name,
         email: actor.email,
         role: actor.role,

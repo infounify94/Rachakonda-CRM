@@ -153,6 +153,10 @@ export async function GET(request: Request) {
       agentNotes: c.agentNotes,
       isSandbox: c.isSandbox,
       startedAt: c.startedAt.toISOString(),
+      androidTiming: c.provider==="manual" && !!c.rawProviderPayload &&
+        typeof c.rawProviderPayload==="object" && "timingSource" in c.rawProviderPayload &&
+        c.rawProviderPayload.timingSource==="ANDROID_LOG",
+      endedAt: c.endedAt?.toISOString() ?? null,
       submittedAt: c.createdAt.toISOString(),
     })),
   });

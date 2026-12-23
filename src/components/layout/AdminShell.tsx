@@ -40,6 +40,7 @@ import { useUi } from "@/components/providers/UiProvider";
 
 export interface ShellActor {
   single?: boolean;
+  androidRelease?: boolean;
   id: string;
   name: string;
   email: string;
@@ -145,6 +146,8 @@ function AdminShellInner({
 
   const router = useRouter();
   const { theme, toggleTheme } = useUi();
+  const [nativeApp,setNativeApp] = useState(false);
+  useEffect(()=>setNativeApp(navigator.userAgent.includes("RachakondaAndroid/1")),[]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -240,6 +243,11 @@ function AdminShellInner({
           )}
         </div>
 
+        {actor.androidRelease && !nativeApp && !compact && (
+          <a href="/api/v1/android/download" download className="mx-3 rounded-xl bg-emerald-700 p-3 text-center text-sm font-semibold text-white">
+            Download Android app
+          </a>
+        )}
         <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
           {!compact && <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[.16em] text-slate-400">Workspace</p>}
           {navGroups.map(group => {

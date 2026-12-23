@@ -40,6 +40,8 @@ interface CallLogRow {
   agentNotes: string | null;
   isSandbox: boolean;
   startedAt: string;
+  androidTiming: boolean;
+  endedAt: string | null;
   submittedAt: string;
 }
 
@@ -85,6 +87,8 @@ function CallReportsContent() {
     loadReports();
   }, [loadReports]);
 
+  const timingLabel = (c:{androidTiming:boolean; endedAt:string|null}) =>
+    c.androidTiming ? "Android log · " + (c.endedAt ? "Ended "+formatTime(c.endedAt) : "End unavailable") : "Manual";
   const formatTime = (iso: string | null) =>
     iso ? new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : "—";
 
@@ -249,6 +253,7 @@ function CallReportsContent() {
                   <p>{c.agentName} · {formatTime(c.startedAt)} · {c.connectedDurationSeconds ? Math.floor(c.connectedDurationSeconds/60)+"m "+c.connectedDurationSeconds%60+"s" : "No duration"}</p>
                   <p className="font-medium">{formatEnumLabel(c.connectivityDisposition ?? c.callStatus)} · {formatEnumLabel(c.interestDisposition)}</p>
                   {c.agentNotes && <p className="break-words">{c.agentNotes}</p>}
+                  <p className="text-xs font-medium">{timingLabel(c)}</p>
                   <p className="text-slate-500">Saved {formatIstDateInput(new Date(c.submittedAt))} · {formatTime(c.submittedAt)} IST</p>
                 </article>)}
               </div>
@@ -270,6 +275,7 @@ function CallReportsContent() {
                       <tr key={c.id} className="hover:bg-slate-50">
                         <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">
                           {formatTime(c.startedAt)}
+                          <div className="text-xs font-medium">{timingLabel(c)}</div>
                           <div className="text-xs text-[var(--text-muted)]">Saved {formatIstDateInput(new Date(c.submittedAt)) !== date ? formatIstDateInput(new Date(c.submittedAt)) : ""} {formatTime(c.submittedAt)}</div>
                           {c.isSandbox && (
                             <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800">
