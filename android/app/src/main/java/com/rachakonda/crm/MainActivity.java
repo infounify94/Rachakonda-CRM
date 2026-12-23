@@ -20,6 +20,8 @@ public final class MainActivity extends Activity {
     private static final Uri CRM = Uri.parse("https://crm.rachakondasolutions.com");
     private static final String LOG = Manifest.permission.READ_CALL_LOG;
     private static final String STATE = Manifest.permission.READ_PHONE_STATE;
+    private static final String PREFS = "rscrm_prefs";
+    private static final String KEY_CONSENTED = "call_log_consented_v2";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private WebView web;
@@ -40,6 +42,8 @@ public final class MainActivity extends Activity {
     }
     private void notice(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
     private boolean granted(String p) { return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED; }
+    private boolean hasConsented() { return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_CONSENTED, false); }
+    private void saveConsent() { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_CONSENTED, true).apply(); }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -60,7 +64,8 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString()+" RachakondaAndroid/1");
+        // Keep RachakondaAndroid/1 for backwards checks + RachakondaAndroid/2 for strict mode
+        s.setUserAgentString(s.getUserAgentString()+" RachakondaAndroid/1 RachakondaAndroid/2");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
@@ -82,7 +87,7 @@ public final class MainActivity extends Activity {
                 if ("rscrm".equals(u.getScheme()) && "dial".equals(u.getHost()) && dialer()) {
                     String number=u.getQueryParameter("number"), token=u.getQueryParameter("token");
                     if (number!=null && number.matches("(?:[+]91|91|0)?[6-9][0-9]{9}") &&
-                        token!=null && token.matches("[0-9a-f-]{36}")) prompt(token,number);
+                        token!=null && token.matches("[0-9a-f-]{36}")) beginStrictCall(token,number);
                 } else if ("tel".equals(u.getScheme()) && u.getSchemeSpecificPart().matches("[+]?[0-9]{8,15}")) {
                     launch(null,u.getSchemeSpecificPart());
                 } else if ("https".equals(u.getScheme()) && "wa.me".equals(u.getHost())) {
@@ -114,19 +119,27 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void prompt(String token,String number) {
+    // Strict company-device flow: automatic call timing only (no "Call manually" bypass).
+    // Shows disclosure once before requesting Android permission.
+    private void beginStrictCall(String token,String number) {
         clear();
-        new AlertDialog.Builder(this).setTitle("Time this work call?")
-            .setMessage("Android may grant access to your entire call log. CRM looks for this outgoing number only, observes call state and fills in start, end when available, and talk duration. Saving shares those times with your team lead and admin. No audio or unrelated calls are uploaded.")
-            .setPositiveButton("Time call",(d,i)->{
+        if (hasConsented() && granted(LOG)) {
+            allowTiming = true;
+            launch(token, number);
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Automatic Work Call Timing")
+            .setMessage("Rachakonda CRM automatically records ONLY this outgoing work call's start time, end time, and connected talk duration (ringing time excluded). No call audio or personal calls are read or uploaded. Allow call-log & phone-state access to continue.")
+            .setPositiveButton("Continue & Call",(d,i)->{
                 if (!dialer()) return;
-                allowTiming=true;
+                saveConsent();
+                allowTiming = true;
                 if (granted(LOG)) { launch(token,number); return; }
                 waitingToken=token; waitingNumber=number;
                 requestPermissions(new String[]{LOG,STATE},1);
-            }).setNegativeButton("Call manually",(d,i)->launch(null,number))
-            .setNeutralButton("Cancel",(d,i)->emit(token,0,0,0))
-            .setOnCancelListener(d->emit(token,0,0,0)).show();
+            })
+            .setNegativeButton("Cancel",(d,i)->emitFallback(token,"CANCELLED"))
+            .setOnCancelListener(d->emitFallback(token,"CANCELLED")).show();
     }
 
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
@@ -135,7 +148,12 @@ public final class MainActivity extends Activity {
         String token=waitingToken,number=waitingNumber;
         waitingToken=null; waitingNumber=null;
         if (!dialer()) return;
-        if (!granted(LOG)) notice("Call log unavailable. Enter timing manually.");
+        if (!granted(LOG)) {
+            notice("Call-log permission is required for automatic timing. Call flagged as fallback.");
+            emitFallback(token,"PERMISSION_DENIED");
+            launch(null,number);
+            return;
+        }
         launch(token,number);
     }
 
@@ -159,12 +177,14 @@ public final class MainActivity extends Activity {
                 catch(RuntimeException ex) { stopListener(); }
             }
             handler.postDelayed(()->{
-                if (pending==a && a.offHook==0) finishManual(a);
+                if (pending==a && a.offHook==0) finishFallback(a,"NO_MATCHING_LOG");
             },120000);
-            handler.postDelayed(()->{ if(pending==a) finishManual(a); },14700000);
-        } else if(token!=null) emit(token,0,0,0);
+            handler.postDelayed(()->{ if(pending==a) finishFallback(a,"NO_MATCHING_LOG"); },14700000);
+        } else if(token!=null) {
+            emitFallback(token,"PERMISSION_DENIED");
+        }
         try { startActivity(new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",number,null))); }
-        catch(ActivityNotFoundException ex){ clear(); if(token!=null) emit(token,0,0,0); notice("No phone app installed"); }
+        catch(ActivityNotFoundException ex){ clear(); if(token!=null) emitFallback(token,"NO_MATCHING_LOG"); notice("No phone app installed"); }
     }
 
     private void stopListener() {
@@ -174,12 +194,22 @@ public final class MainActivity extends Activity {
         }
     }
     private void clear() { stopListener(); pending=null; handler.removeCallbacksAndMessages(null); }
-    private void finishManual(Attempt a) { clear(); emit(a.token,0,0,0); }
-    private void emit(String token,long start,long duration,long end) {
+    private void finishFallback(Attempt a,String reason) { clear(); emitFallback(a.token,reason); }
+    private void emitFallback(String token,String reason) {
         if (!dialer()) return;
         try {
             JSONObject data=new JSONObject().put("type","rscrm.call").put("token",token)
-                .put("start",start).put("seconds",duration).put("end",end);
+                .put("start",0).put("seconds",0).put("end",0).put("ringing",0)
+                .put("fallbackReason",reason);
+            web.postWebMessage(new WebMessage(data.toString()),CRM);
+        } catch(org.json.JSONException ignored) {}
+    }
+    private void emit(String token,long start,long duration,long end,long ringing) {
+        if (!dialer()) return;
+        try {
+            JSONObject data=new JSONObject().put("type","rscrm.call").put("token",token)
+                .put("start",start).put("seconds",duration).put("end",end)
+                .put("ringing",ringing).put("fallbackReason","");
             web.postWebMessage(new WebMessage(data.toString()),CRM);
         } catch(org.json.JSONException ignored) {}
     }
@@ -188,15 +218,20 @@ public final class MainActivity extends Activity {
     }
     private void resolve(Attempt a,int retry) {
         if (!resumed || pending!=a || (a.offHook!=0 && a.idle==0 && !a.ambiguous)) return;
-        if (!dialer() || !granted(LOG) || a.ambiguous) { finishManual(a); return; }
+        if (!dialer() || !granted(LOG)) { finishFallback(a,"PERMISSION_DENIED"); return; }
+        if (a.ambiguous) { finishFallback(a,"INTERRUPTED"); return; }
         io.execute(()->{
             long[] row=query(a);
             handler.post(()->{
                 if (pending!=a || !resumed) return;
-                if (row==null && retry<2) { handler.postDelayed(()->resolve(a,retry+1),950); return; }
-                if (row==null || !a.accepts(row[0],row[1],System.currentTimeMillis())) { finishManual(a); return; }
+                if (row==null && retry<3) { handler.postDelayed(()->resolve(a,retry+1),950); return; }
+                if (row==null || !a.accepts(row[0],row[1],System.currentTimeMillis())) {
+                    finishFallback(a,"NO_MATCHING_LOG"); return;
+                }
+                long end = a.matchingEnd(row[0],row[1],System.currentTimeMillis());
+                long ringing = a.ringingSeconds(row[0],row[1],end);
                 clear();
-                emit(a.token,row[0],row[1],a.matchingEnd(row[0],row[1],System.currentTimeMillis()));
+                emit(a.token,row[0],row[1],end,ringing);
             });
         });
     }

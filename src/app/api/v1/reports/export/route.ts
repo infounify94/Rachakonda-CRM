@@ -97,41 +97,87 @@ export async function GET(request: Request) {
       l.createdAt.toISOString(),
     ]);
   } else if (type === "calls") {
+    const fromParam = url.searchParams.get("from");
+    const toParam = url.searchParams.get("to");
+    const dateFilter =
+      fromParam && /^\d{4}-\d{2}-\d{2}$/.test(fromParam)
+        ? {
+            gte: startOfIstDay(new Date(`${fromParam}T00:00:00+05:30`)),
+            lte: new Date(
+              startOfIstDay(
+                new Date(`${(toParam && /^\d{4}-\d{2}-\d{2}$/.test(toParam) ? toParam : fromParam)}T00:00:00+05:30`),
+              ).getTime() + 86400000 - 1,
+            ),
+          }
+        : undefined;
+
     const items = await prisma.callRecord.findMany({
-      where: loggedCall,
+      where: { ...loggedCall, ...(dateFilter ? { startedAt: dateFilter } : {}) },
       include: {
         lead: { select: { leadCode: true, studentName: true, primaryPhoneE164: true } },
-        agent: { select: { name: true } },
+        agent: { select: { name: true, role: true } },
       },
       orderBy: { startedAt: "desc" },
-      take: 5000,
+      take: 10000,
     });
+    const fmtIst = (d: Date | null) =>
+      d
+        ? d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })
+        : "";
     columns = [
-      "Reported call time (UTC)", "Saved time (UTC)",
+      "Started (IST)",
+      "Ended (IST)",
+      "Saved (IST)",
+      "Timing Source",
+      "Fallback Reason",
       "Agent",
+      "Role",
       "Lead Code",
       "Student",
       "Dialed Number",
       "Connectivity",
       "Interest",
       "Who Spoke",
-      "Reported duration (s)",
+      "Talk Only (s, no ring)",
+      "Ringing (s)",
+      "Short Call (<10s)",
       "Objections",
       "Notes",
     ];
-    rows = items.map((c) => [
-      c.startedAt.toISOString(), c.createdAt.toISOString(),
-      c.agent.name,
-      c.lead.leadCode,
-      c.lead.studentName,
-      c.dialedPhoneE164,
-      c.connectivityDisposition ?? c.callStatus,
-      c.interestDisposition ?? "",
-      c.whoSpoke,
-      c.connectedDurationSeconds,
-      c.objectionTags.join(", "),
-      c.agentNotes ?? "",
-    ]);
+    rows = items.map((c) => {
+      const meta =
+        c.rawProviderPayload && typeof c.rawProviderPayload === "object" && !Array.isArray(c.rawProviderPayload)
+          ? (c.rawProviderPayload as Record<string, unknown>)
+          : {};
+      const source =
+        meta.timingSource === "ANDROID_LOG"
+          ? "ANDROID_LOG"
+          : meta.timingSource === "ANDROID_FALLBACK"
+            ? "ANDROID_FALLBACK"
+            : "MANUAL";
+      const ringing = typeof meta.ringingSeconds === "number" ? meta.ringingSeconds : 0;
+      const isShort = c.connectivityDisposition === "CONNECTED" && c.connectedDurationSeconds > 0 && c.connectedDurationSeconds < 10;
+      return [
+        fmtIst(c.startedAt),
+        fmtIst(c.endedAt),
+        fmtIst(c.createdAt),
+        source,
+        typeof meta.fallbackReason === "string" ? meta.fallbackReason : "",
+        c.agent.name,
+        c.agent.role,
+        c.lead.leadCode,
+        c.lead.studentName,
+        c.dialedPhoneE164,
+        c.connectivityDisposition ?? c.callStatus,
+        c.interestDisposition ?? "",
+        c.whoSpoke,
+        c.connectedDurationSeconds,
+        ringing,
+        isShort ? "YES" : "NO",
+        c.objectionTags.join(", "),
+        c.agentNotes ?? "",
+      ];
+    });
   } else if (type === "payments") {
     const items = await prisma.registrationPayment.findMany({
       include: {

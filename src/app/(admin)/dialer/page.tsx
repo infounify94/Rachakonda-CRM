@@ -185,6 +185,17 @@ function CallList() {
     loadQueue();
   }, [loadQueue]);
 
+  useEffect(() => {
+    if (timing.deviceConnected === true) {
+      setMissed(false);
+      setConnectivity("CONNECTED");
+    } else if (timing.deviceConnected === false) {
+      setMissed(true);
+      setConnectivity("NO_ANSWER");
+      setInterest("");
+    }
+  }, [timing.deviceConnected]);
+
   const currentLead = queue[index] ?? null;
 
   useEffect(() => {
@@ -599,8 +610,9 @@ function CallList() {
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
+                    disabled={timing.deviceConnected === false}
                     onClick={() => { setMissed(false); setConnectivity("CONNECTED"); }}
-                    className={`h-11 rounded-xl border text-xs font-bold transition-colors ${
+                    className={`h-11 rounded-xl border text-xs font-bold transition-colors disabled:opacity-40 ${
                       isConnected
                         ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
                         : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -610,10 +622,11 @@ function CallList() {
                   </button>
                   <button
                     type="button"
+                    disabled={timing.deviceConnected === true}
                     onClick={() => {
                       setMissed(true); setConnectivity(""); setInterest("");
                     }}
-                    className={`h-11 rounded-xl border text-xs font-bold transition-colors ${
+                    className={`h-11 rounded-xl border text-xs font-bold transition-colors disabled:opacity-40 ${
                       missed
                         ? "border-amber-600 bg-amber-600 text-white shadow-xs"
                         : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"

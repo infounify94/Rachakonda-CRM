@@ -75,13 +75,28 @@ export async function POST(
 
   const reportedStart = outcome?.reportedStart ? new Date(outcome.reportedStart) : undefined;
   const fromAndroid = outcome?.timingSource === "ANDROID_LOG";
+  const fromFallback = outcome?.timingSource === "ANDROID_FALLBACK";
   const reportedEnd = outcome?.reportedEnd ? new Date(outcome.reportedEnd) : undefined;
+  const ringingSeconds = fromAndroid ? (outcome?.ringingSeconds ?? 0) : 0;
+
+  if (fromAndroid && outcome.connectivityDisposition === "CONNECTED" && (outcome.connectedDurationSeconds ?? 0) === 0) {
+    return NextResponse.json(
+      { error: "RINGING_ONLY", message: "Android recorded 0s talk time (ringing/unanswered only). Mark this call Not connected." },
+      { status: 400 },
+    );
+  }
+  if (fromFallback && !outcome?.fallbackReason?.trim()) {
+    return NextResponse.json(
+      { error: "FALLBACK_REASON_REQUIRED", message: "Enter why automatic Android call timing was unavailable." },
+      { status: 400 },
+    );
+  }
   if ((reportedEnd && !fromAndroid) || (fromAndroid && (
       !reportedStart || outcome.connectedDurationSeconds === undefined ||
       (outcome.connectivityDisposition !== "CONNECTED" && outcome.connectedDurationSeconds !== 0) ||
-      !validTiming({start:reportedStart.getTime(), end:reportedEnd?.getTime() ?? 0, seconds:outcome.connectedDurationSeconds})
+      !validTiming({start:reportedStart.getTime(), end:reportedEnd?.getTime() ?? 0, seconds:outcome.connectedDurationSeconds, ringing: ringingSeconds})
   ))) {
-    return NextResponse.json({error:"INVALID_TIME", message:"Check Android timing or enter the call manually."}, {status:400});
+    return NextResponse.json({error:"INVALID_TIME", message:"Check Android timing or use fallback with a reason."}, {status:400});
   }
   if (reportedStart && (reportedStart.getTime() > Date.now() || reportedStart < lead.createdAt)) {
     return NextResponse.json({ error:"INVALID_TIME", message:"Call time must be between student creation and now." }, { status:400 });
@@ -144,8 +159,20 @@ export async function POST(
         agentId: auth.actor.id,
         startedAt: reportedStart,
         endedAt: reportedEnd,
-        // Client-reported metadata only. Never treat it as carrier attestation.
-        rawProviderPayload: fromAndroid ? {timingSource:"ANDROID_LOG", observedEnd:!!reportedEnd} : undefined,
+        // Client-reported metadata only. Talk duration excludes ringing on standard Android CallLog.DURATION.
+        rawProviderPayload: fromAndroid
+          ? {
+              timingSource: "ANDROID_LOG",
+              observedEnd: !!reportedEnd,
+              ringingSeconds,
+              shortCall: outcome.connectivityDisposition === "CONNECTED" && (outcome.connectedDurationSeconds ?? 0) < 10,
+            }
+          : fromFallback
+            ? {
+                timingSource: "ANDROID_FALLBACK",
+                fallbackReason: outcome.fallbackReason?.trim().slice(0, 160) ?? "Unavailable",
+              }
+            : undefined,
         connectedDurationSeconds: outcome?.connectivityDisposition === "CONNECTED" ? (outcome.connectedDurationSeconds ?? 0) : 0,
         provider: initResult.provider,
         providerCallRef: initResult.providerCallRef,
