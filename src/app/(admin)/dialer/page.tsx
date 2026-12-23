@@ -26,6 +26,7 @@ import {
 import { apiFetch, ApiError } from "@/lib/client-api";
 import {
   CONNECTIVITY_DISPOSITIONS,
+  formatEnumLabel,
   INTEREST_DISPOSITIONS,
   OBJECTION_TAG_OPTIONS,
   pluralize,
