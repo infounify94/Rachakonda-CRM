@@ -18,6 +18,7 @@ import {
   GitBranch,
   Headphones,
   IndianRupee,
+  Info,
   KeyRound,
   LayoutDashboard,
   LineChart,
@@ -35,7 +36,7 @@ import { apiFetch } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
 import { PwaInstaller } from "@/components/pwa/PwaInstaller";
-import { AppUpdateBanner, AppVersionSidebarButton } from "@/components/pwa/AppUpdateBanner";
+import { AppUpdateBanner, useAppVersionStatus } from "@/components/pwa/AppUpdateBanner";
 import { CommandSearch } from "@/components/layout/CommandSearch";
 import { useUi } from "@/components/providers/UiProvider";
 
@@ -149,6 +150,7 @@ function AdminShellInner({
   const { theme, toggleTheme } = useUi();
   const [nativeApp,setNativeApp] = useState(false);
   useEffect(()=>setNativeApp(navigator.userAgent.includes("RachakondaAndroid/1")),[]);
+  const { hasUpdate } = useAppVersionStatus();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -283,7 +285,27 @@ function AdminShellInner({
         <div className="border-t border-slate-800/80 p-3">
           {!compact ? (
             <>
-              <AppVersionSidebarButton />
+              <Link
+                href="/about"
+                onClick={() => setMobileOpen(false)}
+                className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                  pathname === "/about"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Info className="h-4 w-4 shrink-0" />
+                  About &amp; Help
+                </span>
+                {hasUpdate && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-amber-400"
+                    title="Update available"
+                    aria-label="Update available"
+                  />
+                )}
+              </Link>
               <div className="mb-2.5 flex items-center gap-2.5 rounded-xl bg-slate-900/90 p-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600/20 text-xs font-semibold text-blue-300 ring-1 ring-blue-500/30">
                   {initials}
@@ -380,7 +402,7 @@ function AdminShellInner({
               {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </button>
             <span className="hidden items-center gap-2 text-xs font-medium text-[var(--text-secondary)] sm:flex">
-              <PhoneCall className="size-4" /> Manual calling
+              <PhoneCall className="size-4" /> {nativeApp ? "Android call tracking" : "Calling desk"}
             </span>
           </div>
         </header>

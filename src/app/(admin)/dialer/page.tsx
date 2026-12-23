@@ -34,7 +34,6 @@ import {
 } from "@/lib/crm-constants";
 import { formatIstDateTimeLocal } from "@/lib/date-ist";
 import { useUi } from "@/components/providers/UiProvider";
-import { Badge } from "@/components/ui/Badge";
 import { EmptyState, ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 interface QueueLead {
@@ -58,14 +57,6 @@ interface QueueLead {
   allowWhatsapp: boolean;
   nextFollowUpAt: string | null;
   course: { code: string; name: string } | null;
-}
-
-interface LeadHistoryItem {
-  id: string;
-  title: string;
-  subtitle: string;
-  timestamp: string;
-  actorName: string;
 }
 
 type QueueFilter = "untouched" | "all_active";
@@ -128,7 +119,6 @@ function CallList() {
   const [filterMode, setFilterMode] = useState<QueueFilter>("all_active");
   const [queue, setQueue] = useState<QueueLead[]>([]);
   const [index, setIndex] = useState(0);
-  const [history, setHistory] = useState<LeadHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [scriptOpen, setScriptOpen] = useState(false);
@@ -223,19 +213,6 @@ function CallList() {
   }, [timing.deviceConnected]);
 
   const currentLead = queue[index] ?? null;
-
-  useEffect(() => {
-    if (!currentLead) {
-      setHistory([]);
-      return;
-    }
-    let active = true;
-    setHistory([]);
-    apiFetch<{ timeline: LeadHistoryItem[] }>(`/api/v1/leads/${currentLead.id}`)
-      .then((res) => { if (active) setHistory(res.timeline.slice(0, 6)); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [currentLead]);
 
   function resetCallState() {
     timing.reset();
@@ -763,44 +740,6 @@ function CallList() {
                     </div>
                   );
                 })()}
-              </div>
-
-              {/* Recent Interaction History */}
-              <div className="crm-card p-4">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Recent Activity
-                  </h3>
-                  <Badge tone="neutral">{history.length}</Badge>
-                </div>
-                {history.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {currentLead.totalCallAttempts === 0
-                      ? "Fresh student lead — no prior calls recorded."
-                      : "Activity log unavailable for this item."}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {history.map((h) => (
-                      <div
-                        key={h.id}
-                        className="rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-100">
-                            {h.title}
-                          </span>
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                            {new Date(h.timestamp).toLocaleDateString("en-IN")}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                          {h.subtitle}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
 

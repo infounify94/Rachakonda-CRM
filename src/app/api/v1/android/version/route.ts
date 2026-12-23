@@ -9,12 +9,12 @@ export async function GET(request: Request) {
 
   const digest = process.env.CRM_ANDROID_APK_SHA256?.trim() ?? "";
   const available = /^[0-9a-f]{64}$/i.test(digest);
-  const parsedCode = Number.parseInt(process.env.CRM_ANDROID_VERSION_CODE ?? "3", 10);
-  const latestVersionCode = Number.isFinite(parsedCode) && parsedCode > 0 ? parsedCode : 3;
-  const latestVersionName = process.env.CRM_ANDROID_VERSION_NAME?.trim() || "0.3.0";
+  const parsedCode = Number.parseInt(process.env.CRM_ANDROID_VERSION_CODE ?? "4", 10);
+  const latestVersionCode = Number.isFinite(parsedCode) && parsedCode > 0 ? parsedCode : 4;
+  const latestVersionName = process.env.CRM_ANDROID_VERSION_NAME?.trim() || "0.4.0";
   const releaseNotes =
     process.env.CRM_ANDROID_RELEASE_NOTES?.trim() ||
-    "Rounded app icon, hidden internal import IDs, smart update banner, and retry backlog support.";
+    "Mandatory permission check before calling, improved automatic call duration matching, About & Help FAQ, and compact My Leads rows.";
 
   return NextResponse.json(
     {
