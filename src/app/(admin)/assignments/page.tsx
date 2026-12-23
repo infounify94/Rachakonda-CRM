@@ -1,5 +1,6 @@
 "use client";
-import {Reclaim} from "@/components/Reclaim";
+import { Reclaim } from "@/components/Reclaim";
+import { HandoverButton } from "@/components/HandoverModal";
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -428,8 +429,22 @@ export default function AssignmentsPage() {
         </div>
       )}
 
-      <details className="crm-card p-4 text-sm"><summary className="cursor-pointer font-semibold">Absent caller · Reclaim Untouched</summary>
-        {agents.filter(a=>a.role==="TELECALLER").map(a=><div key={a.id} className="flex items-center justify-between border-b py-2">{a.name}<Reclaim id={a.id} name={a.name} done={loadData}/></div>)}
+      <details className="crm-card p-4 text-sm">
+        <summary className="cursor-pointer font-semibold">Absent caller · Reclaim Untouched / Priority Handover</summary>
+        <p className="mt-2 text-xs text-slate-500">
+          Use <strong>Reclaim Untouched</strong> to return only uncalled leads, or <strong>Priority Handover</strong> to reassign warm/interested leads, overdue callbacks, and retries to active teammates.
+        </p>
+        <div className="mt-2 divide-y">
+          {agents.filter(a=>a.role==="TELECALLER" || a.role==="COUNSELLOR").map(a=>(
+            <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <span className="font-medium">{a.name}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <HandoverButton agentId={a.id} agentName={a.name} teammates={agents} onDone={loadData} label="Priority Handover" compact />
+                <Reclaim id={a.id} name={a.name} done={loadData}/>
+              </div>
+            </div>
+          ))}
+        </div>
       </details>
 
       {backlog && (backlog.assignedBacklogCount > 0 || backlog.unassignedBacklogCount > 0) && (

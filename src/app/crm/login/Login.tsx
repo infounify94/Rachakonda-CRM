@@ -1,15 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Lock, Mail, ArrowRight, CheckCircle2, Globe } from "lucide-react";
 import Link from "next/link";
 import "./login.css";
 
 export default function Login({ isLoggedOut, staff }: { isLoggedOut: boolean; staff: boolean }) {
   const [email, setEmail] = useState("");
+  const [rememberEmail, setRememberEmail] = useState(true);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("rc_crm_saved_email");
+      if (saved) setEmail(saved);
+    } catch {}
+    // Silently refresh valid 14-day refresh session unless user explicitly signed out
+    if (staff && !isLoggedOut) {
+      fetch("/api/v1/auth/refresh", { method: "POST", credentials: "include" })
+        .then((res) => {
+          if (res.ok) window.location.replace("/");
+        })
+        .catch(() => null);
+    }
+  }, [staff, isLoggedOut]);
 
   async function handleLogin(event: React.FormEvent) {
     event.preventDefault();
@@ -27,6 +43,10 @@ export default function Login({ isLoggedOut, staff }: { isLoggedOut: boolean; st
         body: JSON.stringify({ email, password, ...(staff ? { deviceId, clientType: "web" } : {}) }),
       });
       if (result.ok) {
+        try {
+          if (rememberEmail && email.trim()) localStorage.setItem("rc_crm_saved_email", email.trim());
+          else localStorage.removeItem("rc_crm_saved_email");
+        } catch {}
         window.location.replace(staff ? "/" : "/crm");
         return;
       }
@@ -144,6 +164,16 @@ export default function Login({ isLoggedOut, staff }: { isLoggedOut: boolean; st
                 />
               </div>
             </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 select-none">
+              <input
+                type="checkbox"
+                checked={rememberEmail}
+                onChange={(e) => setRememberEmail(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>Remember my email on this device (stay signed in up to 14 days unless you sign out)</span>
+            </label>
 
             {error && (
               <div role="alert" className="text-red-500 text-sm bg-red-50 p-3 rounded-lg border border-red-100">

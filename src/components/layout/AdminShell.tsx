@@ -175,8 +175,7 @@ function AdminShellInner({
       return;
     }
     await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => null);
-    router.push("/login");
-    router.refresh();
+    window.location.replace("/login?logged_out=true");
   };
 
   const navGroups = getNavGroupsForRole(actor.role).map(group => actor.single ? {

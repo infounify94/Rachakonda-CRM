@@ -51,9 +51,9 @@ public final class MainActivity extends Activity {
     private void syncUserAgent() {
         if (web == null || baseUserAgent == null) return;
         String permTag = allCallPermsGranted() ? "RachakondaAndroid/perms=ok" : "RachakondaAndroid/perms=missing";
-        // Keep RachakondaAndroid/1 & /2 for backwards checks + vc=4 + live permission status
+        // Keep RachakondaAndroid/1 & /2 for backwards checks + vc=5 + live permission status
         web.getSettings().setUserAgentString(
-            baseUserAgent + " RachakondaAndroid/1 RachakondaAndroid/2 RachakondaAndroid/vc=4 " + permTag
+            baseUserAgent + " RachakondaAndroid/1 RachakondaAndroid/2 RachakondaAndroid/vc=5 " + permTag
         );
     }
 
@@ -176,13 +176,16 @@ public final class MainActivity extends Activity {
                 if (!trusted(Uri.parse(url))) { view.stopLoading(); return; }
                 if (Uri.parse(url).getPath().endsWith("/login")) allowTiming = false;
             }
+            @Override public void onPageFinished(WebView view, String url) {
+                CookieManager.getInstance().flush();
+            }
             @Override public void onReceivedError(WebView view, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame() && !isFinishing()) new AlertDialog.Builder(MainActivity.this)
                     .setMessage("CRM is offline. Check your connection.")
-                    .setPositiveButton("Retry", (d, i) -> web.loadUrl(CRM + "/crm/login")).show();
+                    .setPositiveButton("Retry", (d, i) -> web.loadUrl(CRM + "/")).show();
             }
         });
-        web.loadUrl(CRM + "/crm/login");
+        web.loadUrl(CRM + "/");
         if (!allCallPermsGranted() && !launchPromptShown) {
             launchPromptShown = true;
             handler.postDelayed(() -> {
@@ -391,7 +394,15 @@ public final class MainActivity extends Activity {
         syncUserAgent();
         if (pending != null) resolveSoon(pending);
     }
-    @Override protected void onPause() { resumed = false; super.onPause(); }
+    @Override protected void onPause() {
+        resumed = false;
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+    @Override protected void onStop() {
+        CookieManager.getInstance().flush();
+        super.onStop();
+    }
     @Override public void onBackPressed() {
         if (web.canGoBack()) { clear(); web.goBack(); } else super.onBackPressed();
     }

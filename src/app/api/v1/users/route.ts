@@ -2,10 +2,12 @@ import { singleMode } from "@/server/auth/single";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { startOfIstDay } from "@/lib/date-ist";
 import { normalizeIndianPhone } from "@/lib/phone";
 import { generateTemporaryPassword, hashPassword } from "@/server/auth/password";
 import { requireApiAuth } from "@/server/auth/rbac";
 import { writeAuditLog } from "@/server/modules/audit";
+import { loggedCall } from "@/server/modules/admissions/progress";
 
 export const dynamic = "force-dynamic";
 
@@ -94,9 +96,101 @@ export async function GET(request: Request) {
     orderBy: [{ isActive: "desc" }, { name: "asc" }],
   });
 
-  return NextResponse.json({ users: users.map(({ identities, ...user }) => ({
-    ...user, username: identities?.find(identity => !identity.providerUserId.includes("@"))?.providerUserId,
-  })) });
+  let breakdownMap = new Map<
+    string,
+    { untouched: number; warm: number; overdue: number; notConnected: number; callsToday: number; idleWithWork: boolean }
+  >();
+
+  if (canInspectDirectory && users.length > 0) {
+    const ids = users.map((u) => u.id);
+    const now = new Date();
+    const startToday = startOfIstDay(now);
+    const [untouchedRows, warmRows, notConnRows, overdueRows, callsTodayRows] = await Promise.all([
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          assignedAgentId: { in: ids },
+          isDnc: false,
+          allowCall: true,
+          latestConnectivity: null,
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          assignedAgentId: { in: ids },
+          isDnc: false,
+          latestInterest: {
+            in: [
+              "HIGHLY_INTERESTED",
+              "INTERESTED",
+              "WANTS_BROCHURE",
+              "WANTS_DEMO",
+              "WANTS_COUNSELLING",
+              "NEEDS_PARENT_DISCUSSION",
+              "CALLBACK_REQUESTED",
+            ],
+          },
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          assignedAgentId: { in: ids },
+          isDnc: false,
+          latestConnectivity: {
+            in: ["NO_ANSWER", "BUSY", "SWITCHED_OFF", "NOT_REACHABLE", "OUT_OF_COVERAGE", "CALL_DROPPED"],
+          },
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.followUpTask.groupBy({
+        by: ["assignedToId"],
+        where: { assignedToId: { in: ids }, status: "PENDING", dueAt: { lt: now } },
+        _count: { _all: true },
+      }),
+      prisma.callRecord.groupBy({
+        by: ["agentId"],
+        where: { agentId: { in: ids }, startedAt: { gte: startToday }, ...loggedCall },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const toMap = (rows: { _count: { _all: number }; [k: string]: unknown }[], key: string) =>
+      new Map(rows.map((r) => [String(r[key] ?? ""), r._count._all]));
+    const uMap = toMap(untouchedRows, "assignedAgentId");
+    const wMap = toMap(warmRows, "assignedAgentId");
+    const nMap = toMap(notConnRows, "assignedAgentId");
+    const oMap = toMap(overdueRows, "assignedToId");
+    const cMap = toMap(callsTodayRows, "agentId");
+
+    for (const u of users) {
+      const untouched = uMap.get(u.id) ?? 0;
+      const warm = wMap.get(u.id) ?? 0;
+      const overdue = oMap.get(u.id) ?? 0;
+      const notConnected = nMap.get(u.id) ?? 0;
+      const callsToday = cMap.get(u.id) ?? 0;
+      const idleWithWork =
+        u.isActive &&
+        ["TELECALLER", "COUNSELLOR"].includes(u.role) &&
+        callsToday === 0 &&
+        untouched + warm + overdue > 0;
+      breakdownMap.set(u.id, { untouched, warm, overdue, notConnected, callsToday, idleWithWork });
+    }
+  }
+
+  return NextResponse.json({
+    users: users.map(({ identities, ...user }) => ({
+      ...user,
+      username: identities?.find((identity) => !identity.providerUserId.includes("@"))?.providerUserId,
+      ...(canInspectDirectory ? { queueBreakdown: breakdownMap.get(user.id) ?? null } : {}),
+    })),
+  });
 }
 
 async function validManager(role:string,id?:string|null){

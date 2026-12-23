@@ -351,10 +351,10 @@ function CallReportsContent() {
                 });
               }}
             >
-              <option value="">All callers (incl. Team Leads)</option>
+              <option value="">All callers</option>
               {data.hourlyMatrix.map((a) => (
                 <option key={a.agentId} value={a.agentId}>
-                  {a.agentName} ({ROLE_LABELS[a.role]})
+                  {a.agentName}{a.role !== "TELECALLER" ? ` (${ROLE_LABELS[a.role]})` : ""}
                 </option>
               ))}
             </select>
@@ -434,10 +434,10 @@ function CallReportsContent() {
             </div>
           </div>
 
-          {/* Caller Audit Comparison Table (Team Leads & Admins) */}
+          {/* Caller Audit Comparison — Mobile Cards + Properly Aligned Desktop Table */}
           {data.isManager && data.hourlyMatrix.length > 0 && (
             <div className="crm-card overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-4 py-3.5">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-emerald-600" />
                   <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -445,47 +445,125 @@ function CallReportsContent() {
                   </h2>
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Tap a caller name to filter their logs &amp; timeline
+                  Tap a caller name to filter logs
                 </span>
               </div>
-              <div className="overflow-x-auto">
+
+              {/* Mobile Summary Cards (no horizontal squeeze) */}
+              <div className="divide-y divide-[var(--border-default)] md:hidden">
+                {data.hourlyMatrix.map((r) => (
+                  <article key={r.agentId} className="space-y-2 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPage(1);
+                            router.replace(
+                              agentIdFilter === r.agentId ? "/calls" : `/calls?agentId=${r.agentId}`,
+                              { scroll: false },
+                            );
+                          }}
+                          className="font-bold text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          {r.agentName}
+                        </button>
+                        {r.role !== "TELECALLER" && (
+                          <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {ROLE_LABELS[r.role]}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          r.totalCalls === 0
+                            ? "bg-slate-100 text-slate-500 dark:bg-slate-800"
+                            : r.autoLogPct >= 80
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        }`}
+                      >
+                        Auto {r.autoLogPct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 rounded-lg bg-[var(--bg-subtle)] p-2 text-center text-[11px]">
+                      <div>
+                        <div className="font-bold tabular-nums">{r.totalCalls}</div>
+                        <div className="text-[10px] text-slate-500">Calls</div>
+                      </div>
+                      <div>
+                        <div className="font-bold tabular-nums">{r.connectedCalls}</div>
+                        <div className="text-[10px] text-slate-500">Conn</div>
+                      </div>
+                      <div>
+                        <div className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{formatDurationCompact(r.talkSeconds)}</div>
+                        <div className="text-[10px] text-slate-500">Talk</div>
+                      </div>
+                      <div>
+                        <div className="font-bold tabular-nums text-slate-500">{formatDurationCompact(r.ringingSeconds)}</div>
+                        <div className="text-[10px] text-slate-500">Ring</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                      <span>Avg: <strong>{formatDurationCompact(r.avgTalkSeconds)}</strong></span>
+                      <span>Short: <strong className={r.shortCallsCount >= 5 ? "text-rose-600" : ""}>{r.shortCallsCount}</strong></span>
+                      <span>Fallback: <strong className={r.fallbackCount > 0 ? "text-amber-600" : ""}>{r.fallbackCount}</strong></span>
+                      {data.isSingleDay && r.maxIdleGapMinutes > 0 && (
+                        <span>Idle: <strong className={r.maxIdleGapMinutes >= 25 ? "text-rose-600" : ""}>{r.maxIdleGapMinutes}m</strong></span>
+                      )}
+                      <span>Break: <strong>{r.breakMinutes}m</strong></span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
+                  <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase whitespace-nowrap">
                     <tr>
                       <th className="px-4 py-2.5">Caller</th>
                       <th className="px-3 py-2.5 text-right">Calls</th>
-                      <th className="px-3 py-2.5 text-right">Connected</th>
-                      <th className="px-3 py-2.5 text-right">Talk (No Ring)</th>
-                      <th className="px-3 py-2.5 text-right">Ringing</th>
-                      <th className="px-3 py-2.5 text-right">Avg Call</th>
-                      <th className="px-3 py-2.5 text-right">Auto-Log %</th>
-                      <th className="px-3 py-2.5 text-right">Short &lt;10s</th>
+                      <th className="px-3 py-2.5 text-right">Conn</th>
+                      <th className="px-3 py-2.5 text-right">Talk</th>
+                      <th className="px-3 py-2.5 text-right">Ring</th>
+                      <th className="px-3 py-2.5 text-right">Avg</th>
+                      <th className="px-3 py-2.5 text-right">Auto %</th>
+                      <th className="px-3 py-2.5 text-right">&lt;10s</th>
                       <th className="px-3 py-2.5 text-right">Fallback</th>
-                      <th className="px-3 py-2.5 text-right">Max Idle</th>
+                      <th className="px-3 py-2.5 text-right">Idle</th>
                       <th className="px-4 py-2.5 text-right">Break</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-default)]">
+                  <tbody className="divide-y divide-[var(--border-default)] whitespace-nowrap">
                     {data.hourlyMatrix.map((r) => (
                       <tr key={r.agentId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPage(1);
-                              router.replace(
-                                agentIdFilter === r.agentId ? "/calls" : `/calls?agentId=${r.agentId}`,
-                                { scroll: false },
-                              );
-                            }}
-                            className="text-left font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                          >
-                            {r.agentName}
-                          </button>
-                          <div className="text-[10px] text-slate-500">
-                            {ROLE_LABELS[r.role]}
-                            {r.firstCallAt ? ` · ${formatTime(r.firstCallAt)}–${formatTime(r.lastCallAt)}` : ""}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPage(1);
+                                router.replace(
+                                  agentIdFilter === r.agentId ? "/calls" : `/calls?agentId=${r.agentId}`,
+                                  { scroll: false },
+                                );
+                              }}
+                              className="text-left font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                            >
+                              {r.agentName}
+                            </button>
+                            {r.role !== "TELECALLER" && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {ROLE_LABELS[r.role]}
+                              </span>
+                            )}
                           </div>
+                          {r.firstCallAt && (
+                            <div className="text-[10px] text-slate-500">
+                              {formatTime(r.firstCallAt)}–{formatTime(r.lastCallAt)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
                           {r.totalCalls}
@@ -837,9 +915,11 @@ function CallReportsContent() {
                                 {c.dialedPhoneDisplay} ({c.dialedNumberType})
                               </div>
                             </td>
-                            <td className="px-3 py-3">
+                            <td className="px-3 py-3 whitespace-nowrap">
                               <div className="font-medium text-slate-800 dark:text-slate-200">{c.agentName}</div>
-                              <div className="text-[10px] text-slate-500">{ROLE_LABELS[c.agentRole]}</div>
+                              {c.agentRole !== "TELECALLER" && (
+                                <div className="text-[10px] text-slate-500">{ROLE_LABELS[c.agentRole]}</div>
+                              )}
                             </td>
                             <td className="px-3 py-3">
                               <Badge tone={c.connectivityDisposition === "CONNECTED" ? "success" : "warning"}>

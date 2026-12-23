@@ -55,7 +55,7 @@ export async function GET(request: Request) {
   const callerIds = callers.map((c) => c.id);
 
   const teamScope = isAdmin ? {} : { assignedTeamId: { in: scopedTeamIds } };
-  const [admissions, todayCalls, pendingLockedLeads, recentFeed, todayVisits, pendingFees, eodToday] =
+  const [admissions, todayCalls, pendingLockedLeads, untouchedLeads, warmLeads, overdueByCaller, notConnLeads, recentFeed, todayVisits, pendingFees, eodToday] =
     await Promise.all([
       admissionProgress(teamScope, now),
       prisma.callRecord.findMany({
@@ -73,6 +73,57 @@ export async function GET(request: Request) {
           ...teamScope,
           assignedAgentId: { in: callerIds },
           isDnc: false,
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          ...teamScope,
+          assignedAgentId: { in: callerIds },
+          isDnc: false,
+          allowCall: true,
+          latestConnectivity: null,
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          ...teamScope,
+          assignedAgentId: { in: callerIds },
+          isDnc: false,
+          latestInterest: {
+            in: [
+              "HIGHLY_INTERESTED",
+              "INTERESTED",
+              "WANTS_BROCHURE",
+              "WANTS_DEMO",
+              "WANTS_COUNSELLING",
+              "NEEDS_PARENT_DISCUSSION",
+              "CALLBACK_REQUESTED",
+            ],
+          },
+          stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
+        },
+        _count: { _all: true },
+      }),
+      prisma.followUpTask.groupBy({
+        by: ["assignedToId"],
+        where: { status: "PENDING", dueAt: { lt: now }, lead: teamScope, assignedToId: { in: callerIds } },
+        _count: { _all: true },
+      }),
+      prisma.lead.groupBy({
+        by: ["assignedAgentId"],
+        where: {
+          ...teamScope,
+          assignedAgentId: { in: callerIds },
+          isDnc: false,
+          latestConnectivity: {
+            in: ["NO_ANSWER", "BUSY", "SWITCHED_OFF", "NOT_REACHABLE", "OUT_OF_COVERAGE", "CALL_DROPPED"],
+          },
           stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] },
         },
         _count: { _all: true },
@@ -130,6 +181,10 @@ export async function GET(request: Request) {
     ]);
 
   const lockedMap = new Map(pendingLockedLeads.map((l) => [l.assignedAgentId ?? "", l._count._all]));
+  const untouchedMap = new Map(untouchedLeads.map((l) => [l.assignedAgentId ?? "", l._count._all]));
+  const warmMap = new Map(warmLeads.map((l) => [l.assignedAgentId ?? "", l._count._all]));
+  const overdueMap = new Map(overdueByCaller.map((l) => [l.assignedToId ?? "", l._count._all]));
+  const notConnMap = new Map(notConnLeads.map((l) => [l.assignedAgentId ?? "", l._count._all]));
   const eodMap = new Map(eodToday.map((e) => [e.userId, e]));
 
   const callerScorecards = callers.map((c) => {
@@ -142,6 +197,10 @@ export async function GET(request: Request) {
           x.interestDisposition,
         ),
     ).length;
+    const untouched = untouchedMap.get(c.id) ?? 0;
+    const warm = warmMap.get(c.id) ?? 0;
+    const overdue = overdueMap.get(c.id) ?? 0;
+    const notConnected = notConnMap.get(c.id) ?? 0;
     return {
       id: c.id,
       name: c.name,
@@ -154,6 +213,11 @@ export async function GET(request: Request) {
       connectRatePct: cCalls.length > 0 ? Math.round((connected / cCalls.length) * 100) : 0,
       interestedToday: interested,
       lockedPendingLeads: lockedMap.get(c.id) ?? 0,
+      untouched,
+      warm,
+      overdue,
+      notConnected,
+      idleWithWork: cCalls.length === 0 && untouched + warm + overdue > 0,
       eodSubmitted: eodMap.has(c.id),
       eodStatus: eodMap.get(c.id)?.status ?? null,
     };

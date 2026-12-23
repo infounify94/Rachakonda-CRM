@@ -52,7 +52,7 @@ export function detectAndroidApp(): DetectedAppState {
     return {
       isNativeApp: true,
       installedVersionCode: vc,
-      installedVersionName: vc === 4 ? "0.4.0" : vc === 3 ? "0.3.0" : `0.${vc}.0`,
+      installedVersionName: vc === 5 ? "0.5.0" : vc === 4 ? "0.4.0" : vc === 3 ? "0.3.0" : `0.${vc}.0`,
       supportsInAppDownload: vc >= 3,
       permsGranted,
     };

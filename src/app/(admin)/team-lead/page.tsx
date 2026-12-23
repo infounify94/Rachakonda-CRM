@@ -18,6 +18,7 @@ import { apiFetch, ApiError } from "@/lib/client-api";
 import { formatEnumLabel, OBJECTION_TAG_OPTIONS } from "@/lib/crm-constants";
 import { useUi } from "@/components/providers/UiProvider";
 import { Badge } from "@/components/ui/Badge";
+import { HandoverButton } from "@/components/HandoverModal";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 interface TeamLeadData {
@@ -45,6 +46,11 @@ interface TeamLeadData {
     connectRatePct: number;
     interestedToday: number;
     lockedPendingLeads: number;
+    untouched?: number;
+    warm?: number;
+    overdue?: number;
+    notConnected?: number;
+    idleWithWork?: boolean;
     eodSubmitted: boolean;
   }[];
   liveFeed: {
@@ -243,37 +249,123 @@ export default function TeamLeadDashboardPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Caller Scorecards + ₹2,500 Pre-Check + Today's Visits */}
         <div className="space-y-5 lg:col-span-7">
-          {/* Caller-Wise Performance */}
+          {/* Caller-Wise Performance — Mobile Cards + Desktop Table */}
           <div className="crm-card overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-4 py-3.5">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Caller-Wise Performance (Target vs. Actual)
+                Caller Performance &amp; Absent Handover
               </h2>
-              <span className="text-[11px] text-slate-500">Admissions by current owner</span>
+              <span className="text-[11px] text-slate-500">Tap Handover if someone is absent</span>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Scorecard Cards (no right swipe) */}
+            <div className="divide-y divide-[var(--border-default)] md:hidden">
+              {data.callers.map((c) => (
+                <article key={c.id} className="space-y-2.5 p-3.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{c.name}</span>
+                        {c.idleWithWork && <Badge tone="danger">Idle · Absent?</Badge>}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {c.interestedToday} interested · {c.eodSubmitted ? "EOD Done" : "EOD Pending"}
+                      </p>
+                    </div>
+                    <Badge
+                      tone={
+                        c.availabilityStatus === "ONLINE"
+                          ? "success"
+                          : c.availabilityStatus === "ON_BREAK"
+                            ? "warning"
+                            : "danger"
+                      }
+                    >
+                      {formatEnumLabel(c.availabilityStatus)}
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 rounded-lg bg-[var(--bg-subtle)] p-2 text-center text-[11px]">
+                    <div>
+                      <div className="font-bold tabular-nums">{c.callsToday}/{c.dailyCallTarget}</div>
+                      <div className="text-[10px] text-slate-500">Calls</div>
+                    </div>
+                    <div>
+                      <div className="font-bold tabular-nums">{c.connectRatePct}%</div>
+                      <div className="text-[10px] text-slate-500">Conn</div>
+                    </div>
+                    <div>
+                      <div className="font-bold tabular-nums">{c.lockedPendingLeads}</div>
+                      <div className="text-[10px] text-slate-500">Open</div>
+                    </div>
+                    <div>
+                      <div className="font-bold tabular-nums text-emerald-600">{c.admissionsToday}</div>
+                      <div className="text-[10px] text-slate-500">Admit</div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1 text-[10px] font-semibold">
+                      {(c.untouched ?? 0) > 0 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-300">{c.untouched} new</span>}
+                      {(c.warm ?? 0) > 0 && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">{c.warm} warm</span>}
+                      {(c.overdue ?? 0) > 0 && <span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">{c.overdue} overdue</span>}
+                    </div>
+                    <div className="flex gap-1.5">
+                      {c.lockedPendingLeads > 0 && (
+                        <HandoverButton
+                          agentId={c.id}
+                          agentName={c.name}
+                          teammates={data.callers.map((x) => ({ id: x.id, name: x.name, role: x.role, isActive: true }))}
+                          onDone={load}
+                          label="Cover"
+                          compact
+                        />
+                      )}
+                      <Link
+                        href={`/calls?agentId=${c.id}`}
+                        className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold dark:border-slate-700"
+                      >
+                        Calls
+                      </Link>
+                      <Link
+                        href={`/urgent?agentId=${c.id}`}
+                        className="rounded-lg border border-blue-300 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:border-blue-700 dark:text-blue-400"
+                      >
+                        Inspect
+                      </Link>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-2.5">Telecaller</th>
                     <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5 text-right">Calls / Target</th>
-                    <th className="px-3 py-2.5 text-right">Conn. %</th>
-                    <th className="px-3 py-2.5 text-right">Open leads</th>
-                    <th className="px-3 py-2.5 text-right">Admissions</th>
-                    <th className="px-4 py-2.5 text-right">Coach</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Calls</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Conn. %</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Queue</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Adm.</th>
+                    <th className="px-4 py-2.5 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-default)]">
                   {data.callers.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</div>
+                      <td className="px-4 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</span>
+                          {c.idleWithWork && <Badge tone="danger">Idle</Badge>}
+                        </div>
                         <div className="text-[10px] text-slate-500">
                           {c.interestedToday} interested · {c.eodSubmitted ? "EOD Done" : "EOD Pending"}
                         </div>
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
                         <Badge
                           tone={
                             c.availabilityStatus === "ONLINE"
@@ -286,19 +378,40 @@ export default function TeamLeadDashboardPage() {
                           {formatEnumLabel(c.availabilityStatus)}
                         </Badge>
                       </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap">
                         <Link className="text-blue-500 hover:underline" href={`/calls?agentId=${c.id}`}>{c.callsToday} / {c.dailyCallTarget}</Link>
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{c.connectRatePct}%</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{c.lockedPendingLeads}</td>
-                      <td className="px-3 text-right"><Link className="font-semibold text-emerald-600 hover:underline" href={`/admissions?days=1&owner=${c.id}`}>{c.admissionsToday}</Link></td>
-                      <td className="px-4 py-3 text-right">
-                        <Link
-                          href={`/urgent?agentId=${c.id}`}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-blue-600 hover:border-blue-500 dark:border-slate-700 dark:text-blue-400"
-                        >
-                          Inspect
-                        </Link>
+                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{c.connectRatePct}%</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <div className="font-semibold">{c.lockedPendingLeads}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {c.untouched ?? 0} new
+                          {(c.warm ?? 0) > 0 ? ` · ${c.warm} warm` : ""}
+                          {(c.overdue ?? 0) > 0 ? ` · ${c.overdue}!` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <Link className="font-semibold text-emerald-600 hover:underline" href={`/admissions?days=1&owner=${c.id}`}>{c.admissionsToday}</Link>
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {c.lockedPendingLeads > 0 && (
+                            <HandoverButton
+                              agentId={c.id}
+                              agentName={c.name}
+                              teammates={data.callers.map((x) => ({ id: x.id, name: x.name, role: x.role, isActive: true }))}
+                              onDone={load}
+                              label="Cover"
+                              compact
+                            />
+                          )}
+                          <Link
+                            href={`/urgent?agentId=${c.id}`}
+                            className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-blue-600 hover:border-blue-500 dark:border-slate-700 dark:text-blue-400"
+                          >
+                            Inspect
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))}

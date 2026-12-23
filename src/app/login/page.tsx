@@ -1,7 +1,7 @@
 "use client";
 import { PwaInstaller } from "@/components/pwa/PwaInstaller";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -27,7 +27,23 @@ export default function LoginPage() {
 
   const [mode, setMode] = useState<"login" | "reset">("login");
   const [email, setEmail] = useState("");
+  const [rememberEmail, setRememberEmail] = useState(true);
   const [password, setPassword] = useState("");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("rc_crm_saved_email");
+      if (saved) setEmail(saved);
+    } catch {}
+    const isLoggedOut = new URLSearchParams(window.location.search).get("logged_out") === "true";
+    if (!isLoggedOut) {
+      fetch("/api/v1/auth/refresh", { method: "POST", credentials: "include" })
+        .then((res) => {
+          if (res.ok) window.location.replace("/");
+        })
+        .catch(() => null);
+    }
+  }, []);
   const [showPassword, setShowPassword] = useState(false);
 
   const [resetToken, setResetToken] = useState("");
@@ -72,6 +88,10 @@ export default function LoginPage() {
       });
 
       setOtherDevicePrompt(null);
+      try {
+        if (rememberEmail && email.trim()) window.localStorage.setItem("rc_crm_saved_email", email.trim());
+        else window.localStorage.removeItem("rc_crm_saved_email");
+      } catch {}
       showToast({
         title: "Signed in successfully",
         description: res.user.mustChangePassword
@@ -363,6 +383,16 @@ export default function LoginPage() {
                   </div>
                 </div>
 
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberEmail}
+                    onChange={(e) => setRememberEmail(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Remember my email (stays signed in until you sign out)</span>
+                </label>
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -423,6 +453,16 @@ export default function LoginPage() {
                     </button>
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberEmail}
+                    onChange={(e) => setRememberEmail(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Remember my email (stays signed in until you sign out)</span>
+                </label>
 
                 <button
                   type="submit"

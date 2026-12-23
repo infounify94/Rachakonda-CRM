@@ -6,7 +6,17 @@ import { Check, Copy, KeyRound, ShieldOff, UserPlus, X } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
+import { HandoverButton } from "@/components/HandoverModal";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
+
+interface QueueBreakdown {
+  untouched: number;
+  warm: number;
+  overdue: number;
+  notConnected: number;
+  callsToday: number;
+  idleWithWork: boolean;
+}
 
 interface StaffUser {
   reportingToId: string | null;
@@ -22,6 +32,7 @@ interface StaffUser {
   preferredLanguages: string[];
   teamMemberships: { team: { id: string; name: string; leadUserId?: string } }[];
   _count: { assignedLeads: number; sessions: number };
+  queueBreakdown?: QueueBreakdown | null;
 }
 
 interface TeamRow {
@@ -306,43 +317,78 @@ export default function TeamsPage() {
         </div>
       )}
 
-      {/* Staff Directory */}
-      <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-white">
+      {/* Staff Directory — Responsive Mobile Cards (no right-swipe!) + Compact Desktop Table */}
+      <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
         {loading ? (
           <LoadingRows rows={5} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Staff Member</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Team</th>
-                  <th className="px-4 py-3">Reporting To</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Assigned Leads</th>
-                  <th className="px-4 py-3">Active Sessions</th>
-                  <th className="px-4 py-3">Security Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{u.name}</div>
-                      <div className="text-slate-500">{u.email}</div>
-                      {u.username && <div className="text-[11px] text-slate-600">Username · {u.username}</div>}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge tone="info">{ROLE_LABELS[u.role]}</Badge>
-                    </td>
-                    <td className="px-4 py-3">
-                      {!isAdmin || u.role === "SUPER_ADMIN" ? (
-                        <span className="text-slate-600">{u.teamMemberships[0]?.team.name ?? "—"}</span>
-                      ) : (
+          <>
+            {/* Mobile Cards */}
+            <div className="divide-y divide-[var(--border-default)] md:hidden">
+              {users.map((u) => {
+                const qb = u.queueBreakdown;
+                const canHandover =
+                  (isAdmin || isSupervisor) && ["TELECALLER", "COUNSELLOR"].includes(u.role) && u._count.assignedLeads > 0;
+                return (
+                  <article key={u.id} className="space-y-2.5 p-3.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-[var(--text-primary)]">{u.name}</span>
+                          {qb?.idleWithWork && <Badge tone="danger">Idle · Absent?</Badge>}
+                        </div>
+                        <p className="truncate text-[11px] text-[var(--text-secondary)]">{u.email}</p>
+                        {u.username && <p className="text-[10px] text-[var(--text-muted)]">@{u.username}</p>}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <Badge tone="info">{ROLE_LABELS[u.role]}</Badge>
+                        <Badge tone={u.isActive ? "success" : "danger"}>{u.isActive ? "Active" : "Disabled"}</Badge>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-[var(--text-secondary)]">
+                        Team: <strong className="text-[var(--text-primary)]">{u.teamMemberships[0]?.team.name ?? "None"}</strong>
+                      </span>
+                      <span className="text-[var(--text-secondary)]">
+                        Leads: <strong className="tabular-nums text-[var(--text-primary)]">{u._count.assignedLeads}/{u.maxActiveLeads}</strong>
+                      </span>
+                      {qb && ["TELECALLER", "COUNSELLOR"].includes(u.role) && (
+                        <span className="text-[var(--text-secondary)]">
+                          Today: <strong className="tabular-nums text-[var(--text-primary)]">{qb.callsToday} calls</strong>
+                        </span>
+                      )}
+                      {u.mustChangePassword && <Badge tone="warning">Must Rotate Pwd</Badge>}
+                    </div>
+
+                    {qb && ["TELECALLER", "COUNSELLOR"].includes(u.role) && (qb.untouched > 0 || qb.warm > 0 || qb.overdue > 0 || qb.notConnected > 0) && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {qb.untouched} untouched
+                        </span>
+                        {qb.warm > 0 && (
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            {qb.warm} warm
+                          </span>
+                        )}
+                        {qb.overdue > 0 && (
+                          <span className="rounded-md bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                            {qb.overdue} overdue
+                          </span>
+                        )}
+                        {qb.notConnected > 0 && (
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            {qb.notConnected} retry
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {isAdmin && u.role !== "SUPER_ADMIN" && (
+                      <div className="grid grid-cols-2 gap-2">
                         <select
                           aria-label={"Team for " + u.name}
-                          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                          className="h-9 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs"
                           value={u.teamMemberships[0]?.team.id || ""}
                           onChange={(e) => changeUserTeam(u.id, e.target.value)}
                         >
@@ -353,81 +399,221 @@ export default function TeamsPage() {
                             </option>
                           ))}
                         </select>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {isAdmin && ["TELECALLER", "SUPERVISOR"].includes(u.role) ? (
-                        <select
-                          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                          aria-label={"Reporting To for " + u.name}
-                          value={u.reportingToId || ""}
-                          onChange={(e) => changeManager(u.id, e.target.value)}
-                        >
-                          <option value="">
-                            {u.role === "TELECALLER"
-                              ? users.find((m) => m.id === u.teamMemberships[0]?.team.leadUserId)?.name ?? "No team lead"
-                              : "Choose admin manager"}
-                          </option>
-                          {managerOptions(u.role)}
-                        </select>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        <Badge tone={u.isActive ? "success" : "danger"}>
-                          {u.isActive ? "Active" : "Disabled"}
-                        </Badge>
-                        {u.mustChangePassword && <Badge tone="warning">Must Rotate Pwd</Badge>}
+                        {["TELECALLER", "SUPERVISOR"].includes(u.role) && (
+                          <select
+                            className="h-9 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs"
+                            aria-label={"Reporting To for " + u.name}
+                            value={u.reportingToId || ""}
+                            onChange={(e) => changeManager(u.id, e.target.value)}
+                          >
+                            <option value="">
+                              {u.role === "TELECALLER"
+                                ? users.find((m) => m.id === u.teamMemberships[0]?.team.leadUserId)?.name ?? "No lead"
+                                : "Choose manager"}
+                            </option>
+                            {managerOptions(u.role)}
+                          </select>
+                        )}
                       </div>
-                    </td>
-                    <td className="px-4 py-3 tabular-nums text-slate-700">
-                      {u._count.assignedLeads} / {u.maxActiveLeads}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums text-slate-700">{u._count.sessions}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(isAdmin || (isSupervisor && u.role === "TELECALLER")) && (
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {canHandover && (
+                        <HandoverButton
+                          agentId={u.id}
+                          agentName={u.name}
+                          teammates={users}
+                          onDone={loadData}
+                          label="Handover"
+                          compact
+                        />
+                      )}
+                      {(isAdmin || (isSupervisor && u.role === "TELECALLER")) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetTarget(u);
+                            setCustomResetPassword("");
+                            setError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          Reset Pwd
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => {
-                              setResetTarget(u);
-                              setCustomResetPassword("");
-                              setError(null);
-                            }}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            onClick={() => handleRevokeSessions(u.id, u.email)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
                           >
-                            <KeyRound className="h-3 w-3" />
-                            Set / Reset Pwd
+                            <ShieldOff className="h-3 w-3" />
+                            Revoke
                           </button>
-                        )}
-                        {isAdmin && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleRevokeSessions(u.id, u.email)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                              <ShieldOff className="h-3 w-3" />
-                              Revoke Sessions
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleActive(u)}
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                              {u.isActive ? "Disable" : "Enable"}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(u)}
+                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                          >
+                            {u.isActive ? "Disable" : "Enable"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] uppercase">
+                  <tr>
+                    <th className="px-4 py-3">Staff Member</th>
+                    <th className="px-3 py-3">Role / Status</th>
+                    <th className="px-3 py-3">Team</th>
+                    {isAdmin && <th className="px-3 py-3">Reporting To</th>}
+                    <th className="px-3 py-3">Queue Breakdown</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-default)]">
+                  {users.map((u) => {
+                    const qb = u.queueBreakdown;
+                    const canHandover =
+                      (isAdmin || isSupervisor) && ["TELECALLER", "COUNSELLOR"].includes(u.role) && u._count.assignedLeads > 0;
+                    return (
+                      <tr key={u.id} className="hover:bg-[var(--bg-subtle)]/50">
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-[var(--text-primary)]">{u.name}</span>
+                            {qb?.idleWithWork && <Badge tone="danger">Idle</Badge>}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">{u.email}</div>
+                          {u.username && <div className="text-[10px] text-[var(--text-muted)]">@{u.username}</div>}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge tone="info">{ROLE_LABELS[u.role]}</Badge>
+                            <div className="flex flex-wrap gap-1">
+                              <Badge tone={u.isActive ? "success" : "danger"}>{u.isActive ? "Active" : "Disabled"}</Badge>
+                              {u.mustChangePassword && <Badge tone="warning">Rotate Pwd</Badge>}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          {!isAdmin || u.role === "SUPER_ADMIN" ? (
+                            <span className="text-[var(--text-secondary)]">{u.teamMemberships[0]?.team.name ?? "—"}</span>
+                          ) : (
+                            <select
+                              aria-label={"Team for " + u.name}
+                              className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs"
+                              value={u.teamMemberships[0]?.team.id || ""}
+                              onChange={(e) => changeUserTeam(u.id, e.target.value)}
+                            >
+                              <option value="">No team</option>
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                        {isAdmin && (
+                          <td className="px-3 py-3">
+                            {["TELECALLER", "SUPERVISOR"].includes(u.role) ? (
+                              <select
+                                className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs"
+                                aria-label={"Reporting To for " + u.name}
+                                value={u.reportingToId || ""}
+                                onChange={(e) => changeManager(u.id, e.target.value)}
+                              >
+                                <option value="">
+                                  {u.role === "TELECALLER"
+                                    ? users.find((m) => m.id === u.teamMemberships[0]?.team.leadUserId)?.name ?? "No lead"
+                                    : "Choose manager"}
+                                </option>
+                                {managerOptions(u.role)}
+                              </select>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        )}
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="font-semibold tabular-nums">
+                            {u._count.assignedLeads} / {u.maxActiveLeads}
+                            <span className="ml-1.5 text-[10px] font-normal text-[var(--text-muted)]">
+                              ({u._count.sessions} sess)
+                            </span>
+                          </div>
+                          {qb && ["TELECALLER", "COUNSELLOR"].includes(u.role) && (
+                            <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-medium">
+                              <span>{qb.untouched} new</span>
+                              {qb.warm > 0 && <span className="text-emerald-700 dark:text-emerald-400">· {qb.warm} warm</span>}
+                              {qb.overdue > 0 && <span className="font-bold text-rose-600">· {qb.overdue} overdue</span>}
+                              {qb.notConnected > 0 && <span className="text-amber-600">· {qb.notConnected} retry</span>}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex flex-wrap justify-end gap-1.5">
+                            {canHandover && (
+                              <HandoverButton
+                                agentId={u.id}
+                                agentName={u.name}
+                                teammates={users}
+                                onDone={loadData}
+                                label="Handover"
+                                compact
+                              />
+                            )}
+                            {(isAdmin || (isSupervisor && u.role === "TELECALLER")) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetTarget(u);
+                                  setCustomResetPassword("");
+                                  setError(null);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                              >
+                                <KeyRound className="h-3 w-3" />
+                                Reset Pwd
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRevokeSessions(u.id, u.email)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                                >
+                                  <ShieldOff className="h-3 w-3" />
+                                  Revoke
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleActive(u)}
+                                  className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                                >
+                                  {u.isActive ? "Disable" : "Enable"}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

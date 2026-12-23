@@ -314,6 +314,15 @@ export async function GET(request: Request) {
     };
   });
 
+  // Keep Telecallers & Counsellors always visible; show Supervisors (Team Leads) only when they made calls in this range or are filtered
+  const visibleMatrix = hourlyMatrix.filter(
+    (r) =>
+      r.role !== "SUPERVISOR" ||
+      r.totalCalls > 0 ||
+      r.agentId === targetAgentId ||
+      r.agentId === auth.actor.id,
+  );
+
   // Aggregate summary cards for selected caller (or all visible callers)
   const scopedMatrix = targetAgentId
     ? hourlyMatrix.filter((r) => r.agentId === targetAgentId)
@@ -459,7 +468,7 @@ export async function GET(request: Request) {
       eodsCount: eods.length,
     },
     hours,
-    hourlyMatrix,
+    hourlyMatrix: visibleMatrix,
     hasNext: recentCalls.length > pageSize,
     calls: callsPayload,
     activities,
