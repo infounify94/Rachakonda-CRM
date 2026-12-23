@@ -38,6 +38,7 @@ export const dispositionSchema = z.object({
     .nullable(),
   whoSpoke: z.enum(["STUDENT", "PARENT_GUARDIAN", "BOTH", "OTHER", "UNKNOWN"]).optional(),
   allowPriorInterest: z.boolean().optional().default(false),
+  sendBrochureEmail: z.boolean().optional(),
   timingSource: z.enum(["ANDROID_LOG", "ANDROID_FALLBACK"]).optional(),
   ringingSeconds: z.number().int().min(0).max(14400).optional(),
   fallbackReason: z.string().max(160).optional(),

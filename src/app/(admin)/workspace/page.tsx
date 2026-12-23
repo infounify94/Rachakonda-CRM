@@ -90,6 +90,11 @@ interface WorkspaceResponse {
     declined: number;
     admitted: number;
   };
+  progress?: {
+    daily: ProgressBucket;
+    weekly: ProgressBucket;
+    monthly: ProgressBucket;
+  };
   recentCallsToday?: RecentCallItem[];
   today: {
     admissionsToday: number;
@@ -118,6 +123,18 @@ interface WorkspaceResponse {
     createdAt: string;
   }[];
 }
+
+type ProgressBucket = {
+  calls: number;
+  connected: number;
+  interested: number;
+  talkMinutes: number;
+  ringMinutes: number;
+  autoLogPct: number;
+  visits: number;
+  enrolled: number;
+  revenueInr: number;
+};
 
 type DeskTab = "status" | "called" | "queue";
 
@@ -149,6 +166,7 @@ export default function WorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [tab, setTab] = useState<DeskTab>("status");
+  const [progressView, setProgressView] = useState<"daily" | "weekly" | "monthly">("daily");
 
   const [requestCount, setRequestCount] = useState("10");
   const [selectedDistrict, setSelectedDistrict] = useState("");
@@ -349,44 +367,78 @@ export default function WorkspacePage() {
         </Link>
       )}
 
-      {/* Primary Hero Card: Daily Progress + Primary Action (Call OR Get Next Batch by District) */}
+      {/* Primary Hero Card: Daily / Weekly / Monthly Progress + Primary Action */}
       <section className="overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-[#0f1d3d] to-[#172f6d] p-4 text-white shadow-lg sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-medium tracking-wide text-blue-200 uppercase">
-              Today&apos;s Progress
-            </div>
-            <div className="mt-0.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold tabular-nums sm:text-3xl">
-                {data.today.callsCompletedToday}
-              </span>
-              <span className="text-xs text-slate-300">
-                / {data.agent.dailyCallTarget} calls ({completedRatio}%)
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2 text-center sm:gap-3">
-            {[
-              { label: "Conn.", value: data.today.connectedToday, color: "text-sky-300" },
-              { label: "Int.", value: data.today.interestedToday, color: "text-emerald-300" },
-              { label: "Min", value: data.today.talkMinutesToday, color: "text-amber-300" },
-              { label: "Admit", value: data.today.admissionsToday, color: "text-teal-300" },
-            ].map((k) => (
-              <div key={k.label} className="rounded-xl bg-white/8 px-2.5 py-1.5 backdrop-blur-xs">
-                <div className={`text-sm font-bold tabular-nums sm:text-base ${k.color}`}>{k.value}</div>
-                <div className="text-[10px] text-slate-300">{k.label}</div>
-              </div>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl bg-white/10 p-0.5 text-[11px] font-semibold">
+            {(["daily", "weekly", "monthly"] as const).map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setProgressView(w)}
+                className={`rounded-lg px-2.5 py-1 capitalize transition-colors ${
+                  progressView === w ? "bg-white text-slate-950" : "text-slate-200 hover:text-white"
+                }`}
+              >
+                {w === "daily" ? "Today" : w === "weekly" ? "7 Days" : "30 Days"}
+              </button>
             ))}
           </div>
+          {data.progress && (
+            <span className="text-[11px] text-blue-200">
+              {data.progress[progressView].autoLogPct}% Android verified · {data.progress[progressView].visits} visits · ₹{data.progress[progressView].revenueInr.toLocaleString("en-IN")}
+            </span>
+          )}
         </div>
+        {(() => {
+          const p = data.progress?.[progressView];
+          const callsVal = p ? p.calls : data.today.callsCompletedToday;
+          const targetVal =
+            progressView === "daily"
+              ? data.agent.dailyCallTarget
+              : progressView === "weekly"
+                ? data.agent.dailyCallTarget * 6
+                : data.agent.dailyCallTarget * 26;
+          const pct = targetVal > 0 ? Math.min(100, Math.round((callsVal / targetVal) * 100)) : 0;
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium tracking-wide text-blue-200 uppercase">
+                    {progressView === "daily" ? "Today's Progress" : progressView === "weekly" ? "Weekly Progress (7 Days)" : "Monthly Progress (30 Days)"}
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-bold tabular-nums sm:text-3xl">{callsVal}</span>
+                    <span className="text-xs text-slate-300">
+                      / {targetVal} calls ({pct}%)
+                    </span>
+                  </div>
+                </div>
 
-        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width] duration-300"
-            style={{ width: `${completedRatio}%` }}
-          />
-        </div>
+                <div className="grid grid-cols-4 gap-2 text-center sm:gap-3">
+                  {[
+                    { label: "Conn.", value: p ? p.connected : data.today.connectedToday, color: "text-sky-300" },
+                    { label: "Int.", value: p ? p.interested : data.today.interestedToday, color: "text-emerald-300" },
+                    { label: "Talk m", value: p ? p.talkMinutes : data.today.talkMinutesToday, color: "text-amber-300" },
+                    { label: "Admit", value: p ? p.enrolled : data.today.admissionsToday, color: "text-teal-300" },
+                  ].map((k) => (
+                    <div key={k.label} className="rounded-xl bg-white/8 px-2.5 py-1.5 backdrop-blur-xs">
+                      <div className={`text-sm font-bold tabular-nums sm:text-base ${k.color}`}>{k.value}</div>
+                      <div className="text-[10px] text-slate-300">{k.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width] duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </>
+          );
+        })()}
 
         {/* Action Slot: Call Next Student OR Instant District Auto-Assign */}
         <div className="mt-4 border-t border-white/10 pt-4">

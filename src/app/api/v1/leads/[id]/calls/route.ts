@@ -8,6 +8,11 @@ import { prisma } from "@/lib/prisma";
 import { buildLeadScopeWhere, requireApiAuth } from "@/server/auth/rbac";
 import { writeAuditLog } from "@/server/modules/audit";
 import { getTelephonyProvider } from "@/server/modules/telephony/adapter";
+import {
+  BROCHURE_TRIGGER_INTERESTS,
+  buildCourseBrochureWhatsAppUrl,
+  sendCourseBrochureEmail,
+} from "@/server/modules/notifications";
 
 const createCallSchema = z.object({
   dialedNumberType: z.enum(["PRIMARY", "GUARDIAN", "ALTERNATE"]).default("PRIMARY"),
@@ -29,7 +34,10 @@ export async function POST(
   const idempotencyKey = request.headers.get("idempotency-key")?.trim() || null;
 
   const scopeWhere = buildLeadScopeWhere(auth.actor);
-  const lead = await prisma.lead.findFirst({ where: { AND: [{ id: leadId }, scopeWhere] } });
+  const lead = await prisma.lead.findFirst({
+    where: { AND: [{ id: leadId }, scopeWhere] },
+    include: { course: { select: { code: true } } },
+  });
 
   if (!lead) {
     return NextResponse.json(
@@ -214,11 +222,85 @@ export async function POST(
     return call;
   });
 
+  // Best-effort post-call brochure email & WhatsApp link for interested students (never blocks saving call!)
+  let brochureNotification: {
+    eligible: boolean;
+    emailSent: boolean;
+    emailProvider: string | null;
+    emailReason: string | null;
+    whatsappUrl: string | null;
+  } | null = null;
+
+  const shouldSendBrochure =
+    outcome &&
+    validation &&
+    validation.connectivityDisposition === "CONNECTED" &&
+    !validation.triggersDnc &&
+    validation.interestDisposition &&
+    BROCHURE_TRIGGER_INTERESTS.has(validation.interestDisposition);
+
+  if (shouldSendBrochure) {
+    const whatsappUrl =
+      lead.allowWhatsapp && !lead.isDnc
+        ? buildCourseBrochureWhatsAppUrl({
+            phoneE164: lead.primaryPhoneE164,
+            studentName: lead.studentName,
+            courseCode: lead.course?.code,
+            coachingType: lead.coachingType,
+            callerName: auth.actor.name,
+            preferredLanguage: lead.preferredLanguage,
+          })
+        : null;
+
+    let emailSent = false;
+    let emailProvider: string | null = null;
+    let emailReason: string | null = null;
+
+    if (outcome.sendBrochureEmail !== false && lead.allowEmail && lead.email && !lead.isDnc) {
+      const emailRes = await sendCourseBrochureEmail({
+        to: lead.email,
+        studentName: lead.studentName,
+        courseCode: lead.course?.code,
+        coachingType: lead.coachingType,
+        callerName: auth.actor.name,
+        city: lead.district ?? lead.city,
+      }).catch(() => ({ success: false as const, reason: "Email send error", provider: undefined }));
+
+      emailSent = emailRes.success;
+      emailProvider = emailRes.provider ?? null;
+      emailReason = emailRes.success ? null : (emailRes.reason ?? "Email provider unavailable");
+
+      await writeAuditLog({
+        actorId: auth.actor.id,
+        leadId: lead.id,
+        action: emailSent ? "BROCHURE_EMAIL_SENT" : "BROCHURE_EMAIL_FAILED",
+        entityType: "Lead",
+        entityId: lead.id,
+        summary: emailSent
+          ? `Auto-sent ${lead.course?.code ?? "coaching"} brochure email after interested call via ${emailProvider}`
+          : `Auto brochure email skipped/failed: ${emailReason}`,
+      }).catch(() => {});
+    } else if (!lead.email) {
+      emailReason = "No student email saved";
+    } else if (!lead.allowEmail) {
+      emailReason = "Email opt-in not enabled";
+    }
+
+    brochureNotification = {
+      eligible: true,
+      emailSent,
+      emailProvider,
+      emailReason,
+      whatsappUrl,
+    };
+  }
+
   return NextResponse.json(
     {
       call: created,
       providerMessage: initResult.message,
       isSandbox: initResult.isSandbox,
+      brochureNotification,
     },
     { status: 201 },
   );

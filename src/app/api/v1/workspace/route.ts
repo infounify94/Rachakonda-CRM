@@ -203,7 +203,83 @@ export async function GET(request: Request) {
     startedAt: c.startedAt,
     nextFollowUpAt: c.lead.nextFollowUpAt,
   }));
+  const monthStart = new Date(startOfToday.getTime() - 29 * 86400000);
+  const weekStart = new Date(startOfToday.getTime() - 6 * 86400000);
+  const [monthCalls, monthVisits, monthAdmissions, monthApproved] = await Promise.all([
+    prisma.callRecord.findMany({
+      where: {
+        agentId: caller,
+        startedAt: { gte: monthStart },
+        ...loggedCall,
+      },
+      select: {
+        startedAt: true,
+        connectivityDisposition: true,
+        interestDisposition: true,
+        connectedDurationSeconds: true,
+        rawProviderPayload: true,
+      },
+    }),
+    prisma.counsellingBooking.findMany({
+      where: { bookedById: caller, createdAt: { gte: monthStart } },
+      select: { createdAt: true },
+    }),
+    prisma.admissionRecord.findMany({
+      where: { convertedByAgentId: caller, enrolledAt: { gte: monthStart } },
+      select: { enrolledAt: true },
+    }),
+    prisma.registrationPayment.findMany({
+      where: {
+        status: "ADMIN_APPROVED",
+        adminReviewedAt: { gte: monthStart },
+        lead: { admissions: { some: { convertedByAgentId: caller } } },
+      },
+      select: { amountInr: true, adminReviewedAt: true },
+    }),
+  ]);
+
+  const summarizeWindow = (since: Date) => {
+    const wc = monthCalls.filter((c) => c.startedAt >= since);
+    const conn = wc.filter((c) => c.connectivityDisposition === "CONNECTED");
+    const intr = wc.filter((c) =>
+      ["HIGHLY_INTERESTED", "INTERESTED", "WANTS_BROCHURE", "WANTS_DEMO", "WANTS_COUNSELLING"].includes(
+        c.interestDisposition ?? "",
+      ),
+    );
+    const talkSec = conn.reduce((s, c) => s + (c.connectedDurationSeconds ?? 0), 0);
+    const ringSec = wc.reduce((s, c) => {
+      const m = c.rawProviderPayload && typeof c.rawProviderPayload === "object" && !Array.isArray(c.rawProviderPayload)
+        ? (c.rawProviderPayload as Record<string, unknown>)
+        : {};
+      return s + (typeof m.ringingSeconds === "number" ? m.ringingSeconds : 0);
+    }, 0);
+    const androidCount = wc.filter((c) => {
+      const m = c.rawProviderPayload && typeof c.rawProviderPayload === "object" && !Array.isArray(c.rawProviderPayload)
+        ? (c.rawProviderPayload as Record<string, unknown>)
+        : {};
+      return m.timingSource === "ANDROID_LOG";
+    }).length;
+    return {
+      calls: wc.length,
+      connected: conn.length,
+      interested: intr.length,
+      talkMinutes: Math.round(talkSec / 60),
+      ringMinutes: Math.round(ringSec / 60),
+      autoLogPct: wc.length > 0 ? Math.round((androidCount / wc.length) * 100) : 0,
+      visits: monthVisits.filter((v) => v.createdAt >= since).length,
+      enrolled: monthAdmissions.filter((a) => a.enrolledAt >= since).length,
+      revenueInr: monthApproved
+        .filter((p) => p.adminReviewedAt && p.adminReviewedAt >= since)
+        .reduce((s, p) => s + p.amountInr, 0),
+    };
+  };
+
   return NextResponse.json({
+    progress: {
+      daily: summarizeWindow(startOfToday),
+      weekly: summarizeWindow(weekStart),
+      monthly: summarizeWindow(monthStart),
+    },
     mobile:{ready,overdue,visits,receipts,enrolled,revenue:approved._sum.amountInr??0,
       incentive:estimate(attended,enrolled,user?.incentivePerVisitInr??0,user?.incentivePerAdmissionInr??0)},
     pipelineCounts:{

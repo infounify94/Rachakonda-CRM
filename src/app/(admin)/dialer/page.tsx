@@ -148,6 +148,22 @@ function CallList() {
   const [notes, setNotes] = useState("");
   const [followUpDueAt, setFollowUpDueAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [lastRecap, setLastRecap] = useState<{
+    leadId: string;
+    studentName: string;
+    connectivity: string;
+    interest: string | null;
+    talkSeconds: number;
+    ringingSeconds: number;
+    notes: string;
+    timingSource: string;
+    emailSent: boolean;
+    emailProvider: string | null;
+    emailReason: string | null;
+    whatsappUrl: string | null;
+    canOpenForm: boolean;
+  } | null>(null);
+  const [sendingBrochure, setSendingBrochure] = useState(false);
 
   const queueVersion=React.useRef(0);
   const [focused,setFocused]=useState(false);
@@ -256,22 +272,58 @@ function CallList() {
     try {
       const isConn = connectivity === "CONNECTED";
       if (!connectivity || (isConn && !interest)) throw new Error("Select a result");
+      const outcomePayload = {
+        ...timing.payload(isConn),
+        connectivityDisposition: connectivity,
+        interestDisposition: isConn ? interest : null,
+        whoSpoke: isConn ? whoSpoke : "UNKNOWN",
+        objectionTags: isConn ? objectionTags : [],
+        agentNotes: notes || null,
+        followUpDueAt: followUpDueAt ? new Date(`${followUpDueAt}:00+05:30`).toISOString() : null,
+        followUpReason: followUpDueAt ? "Mobile callback" : null,
+      };
       attemptKey.current ??= crypto.randomUUID();
-      await apiFetch(`/api/v1/leads/${currentLead.id}/calls`, {
+      const saveRes = await apiFetch<{
+        brochureNotification?: {
+          eligible: boolean;
+          emailSent: boolean;
+          emailProvider: string | null;
+          emailReason: string | null;
+          whatsappUrl: string | null;
+        } | null;
+      }>(`/api/v1/leads/${currentLead.id}/calls`, {
         method: "POST",
         headers: { "Idempotency-Key": attemptKey.current },
-        body: JSON.stringify({ mode: "manual", dialedNumberType: dialTarget, outcome: {
-          ...timing.payload(isConn),
-          connectivityDisposition: connectivity,
-          interestDisposition: isConn ? interest : null,
-          whoSpoke: isConn ? whoSpoke : "UNKNOWN",
-          objectionTags: isConn ? objectionTags : [],
-          agentNotes: notes || null,
-          followUpDueAt: followUpDueAt ? new Date(`${followUpDueAt}:00+05:30`).toISOString() : null,
-          followUpReason: followUpDueAt ? "Mobile callback" : null,
-        }}),
+        body: JSON.stringify({ mode: "manual", dialedNumberType: dialTarget, outcome: outcomePayload }),
       });
       attemptKey.current = null;
+
+      const b = saveRes?.brochureNotification ?? null;
+      const recapData = {
+        leadId: currentLead.id,
+        studentName: currentLead.studentName,
+        connectivity,
+        interest: isConn && interest ? interest : null,
+        talkSeconds: isConn ? (outcomePayload.connectedDurationSeconds ?? 0) : 0,
+        ringingSeconds:
+          "ringingSeconds" in outcomePayload && typeof outcomePayload.ringingSeconds === "number"
+            ? outcomePayload.ringingSeconds
+            : 0,
+        notes: notes.trim(),
+        timingSource:
+          "timingSource" in outcomePayload && typeof outcomePayload.timingSource === "string"
+            ? outcomePayload.timingSource
+            : "MANUAL",
+        emailSent: b?.emailSent ?? false,
+        emailProvider: b?.emailProvider ?? null,
+        emailReason: b?.emailReason ?? null,
+        whatsappUrl: b?.whatsappUrl ?? null,
+        canOpenForm:
+          isConn &&
+          Boolean(interest) &&
+          ["HIGHLY_INTERESTED", "INTERESTED", "WANTS_COUNSELLING", "WANTS_DEMO"].includes(interest),
+      };
+      setLastRecap(recapData);
 
       if (openStudent) {
         showToast({title:"Call saved",tone:"success"});
@@ -284,7 +336,12 @@ function CallList() {
 
       if (focused) {
         setQueue([]);
-        showToast({title:"Saved call for "+savedName,tone:"success"});
+        showToast({
+          title: recapData.emailSent
+            ? `Saved ${savedName} · Brochure email sent`
+            : `Saved call for ${savedName}`,
+          tone: "success",
+        });
         const filters = new URLSearchParams(window.location.search).get("filters");
         router.replace(filters ? "/leads?" + new URLSearchParams(filters).toString() : "/leads");
         return;
@@ -292,7 +349,12 @@ function CallList() {
       if (index + 1 < queue.length) {
         setQueue(queue.filter(l => l.id !== currentLead.id));
         window.scrollTo(0, 0);
-        showToast({ title: `Saved ${savedName} — next student ready`, tone: "success" });
+        showToast({
+          title: recapData.emailSent
+            ? `Saved ${savedName} · Brochure email sent (${recapData.emailProvider})`
+            : `Saved ${savedName} — next student ready`,
+          tone: "success",
+        });
       } else {
         showToast({ title: `Saved ${savedName} — batch completed`, tone: "success" });
         await loadQueue();
@@ -380,6 +442,114 @@ function CallList() {
       </div>
 
       {error && <ErrorNotice message={error} onRetry={currentLead ? () => setError(null) : loadQueue} />}
+
+      {lastRecap && (
+        <section
+          role="status"
+          className="rounded-2xl border border-emerald-300/70 bg-emerald-50/90 p-4 text-xs text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-100"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 font-bold">
+                <span>Last Call Saved: {lastRecap.studentName}</span>
+                <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] dark:bg-slate-900">
+                  {formatEnumLabel(lastRecap.connectivity)}
+                  {lastRecap.interest ? ` · ${formatEnumLabel(lastRecap.interest)}` : ""}
+                </span>
+                <span className="rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px]">
+                  Talk {Math.floor(lastRecap.talkSeconds / 60)}m {lastRecap.talkSeconds % 60}s
+                  {lastRecap.ringingSeconds > 0 ? ` (Ring ${lastRecap.ringingSeconds}s excl.)` : ""}
+                </span>
+                <span className="rounded-full bg-slate-900/10 px-2 py-0.5 text-[10px] dark:bg-white/10">
+                  {lastRecap.timingSource === "ANDROID_LOG"
+                    ? "Android Verified"
+                    : lastRecap.timingSource === "ANDROID_FALLBACK"
+                      ? "Fallback Flagged"
+                      : "Manual"}
+                </span>
+              </div>
+              {lastRecap.notes && (
+                <p className="mt-1 opacity-85">Notes: {lastRecap.notes}</p>
+              )}
+              {lastRecap.emailSent && (
+                <p className="mt-1 font-semibold text-emerald-800 dark:text-emerald-300">
+                  Brochure &amp; training details email sent automatically via {lastRecap.emailProvider}.
+                </p>
+              )}
+              {!lastRecap.emailSent && lastRecap.emailReason && (
+                <p className="mt-1 text-[11px] opacity-80">
+                  Email: {lastRecap.emailReason}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastRecap(null)}
+              className="rounded-lg px-2 py-1 text-[11px] font-semibold opacity-70 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {lastRecap.whatsappUrl && (
+              <a
+                href={lastRecap.whatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Send WhatsApp Brochure
+              </a>
+            )}
+            {lastRecap.canOpenForm && !lastRecap.emailSent && (
+              <button
+                type="button"
+                disabled={sendingBrochure}
+                onClick={async () => {
+                  setSendingBrochure(true);
+                  try {
+                    const r = await apiFetch<{ ok: boolean; provider: string | null }>(
+                      `/api/v1/leads/${lastRecap.leadId}/send-brochure`,
+                      { method: "POST" },
+                    );
+                    if (r.ok) {
+                      setLastRecap((prev) =>
+                        prev ? { ...prev, emailSent: true, emailProvider: r.provider, emailReason: null } : prev,
+                      );
+                      showToast({ title: `Brochure email sent via ${r.provider}`, tone: "success" });
+                    }
+                  } catch (err) {
+                    showToast({
+                      title: err instanceof ApiError ? err.message : "Could not send brochure email",
+                      tone: "error",
+                    });
+                  } finally {
+                    setSendingBrochure(false);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-600/50 bg-white px-3 text-[11px] font-semibold text-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+              >
+                {sendingBrochure ? "Sending…" : "Retry Brochure Email"}
+              </button>
+            )}
+            {lastRecap.canOpenForm && (
+              <Link
+                href={`/admissions/new?leadId=${lastRecap.leadId}`}
+                className="inline-flex h-8 items-center rounded-lg bg-blue-600 px-3 text-[11px] font-semibold text-white hover:bg-blue-700"
+              >
+                Open Admission Form
+              </Link>
+            )}
+            <Link
+              href={`/leads/${lastRecap.leadId}`}
+              className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              View Last Call &amp; Profile
+            </Link>
+          </div>
+        </section>
+      )}
 
       {loading ? (
         <div className="crm-card">
