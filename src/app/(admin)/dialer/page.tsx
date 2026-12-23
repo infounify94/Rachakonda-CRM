@@ -98,6 +98,15 @@ function getCallScript(
   };
 }
 
+const RETRY_BACKLOG_STATUSES = new Set([
+  "NO_ANSWER",
+  "BUSY",
+  "SWITCHED_OFF",
+  "NOT_REACHABLE",
+  "OUT_OF_COVERAGE",
+  "CALL_DROPPED",
+]);
+
 const TE_OBJECTIONS: Record<string, string> = {
   FEES_2500: "₹2,500 ఫీజు ఎందుకు?",
   COURSE_TIMINGS: "బ్యాచ్ సమయాలు",
@@ -335,12 +344,15 @@ function CallList() {
       const savedName = currentLead.studentName;
       resetCallState();
 
+      const isRetryBacklog = RETRY_BACKLOG_STATUSES.has(connectivity);
       if (focused) {
         setQueue([]);
         showToast({
           title: recapData.emailSent
             ? `Saved ${savedName} · Brochure email sent`
-            : `Saved call for ${savedName}`,
+            : isRetryBacklog
+              ? `Not connected (${formatEnumLabel(connectivity)}) — moved to Retry Backlog`
+              : `Saved call for ${savedName}`,
           tone: "success",
         });
         const filters = new URLSearchParams(window.location.search).get("filters");
@@ -353,11 +365,18 @@ function CallList() {
         showToast({
           title: recapData.emailSent
             ? `Saved ${savedName} · Brochure email sent (${recapData.emailProvider})`
-            : `Saved ${savedName} — next student ready`,
+            : isRetryBacklog
+              ? `Not connected — moved to Retry Backlog · next student ready`
+              : `Saved ${savedName} — next student ready`,
           tone: "success",
         });
       } else {
-        showToast({ title: `Saved ${savedName} — batch completed`, tone: "success" });
+        showToast({
+          title: isRetryBacklog
+            ? `Not connected — moved to Retry Backlog · batch completed`
+            : `Saved ${savedName} — batch completed`,
+          tone: "success",
+        });
         await loadQueue();
       }
     } catch (err) {
@@ -447,12 +466,20 @@ function CallList() {
       {lastRecap && (
         <section
           role="status"
-          className="rounded-2xl border border-emerald-300/70 bg-emerald-50/90 p-4 text-xs text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-100"
+          className={`rounded-2xl border p-4 text-xs ${
+            RETRY_BACKLOG_STATUSES.has(lastRecap.connectivity)
+              ? "border-orange-300/80 bg-orange-50/90 text-orange-950 dark:border-orange-700/60 dark:bg-orange-950/40 dark:text-orange-100"
+              : "border-emerald-300/70 bg-emerald-50/90 text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-100"
+          }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-2 font-bold">
-                <span>Last Call Saved: {lastRecap.studentName}</span>
+                <span>
+                  {RETRY_BACKLOG_STATUSES.has(lastRecap.connectivity)
+                    ? `Moved to Retry Backlog: ${lastRecap.studentName}`
+                    : `Last Call Saved: ${lastRecap.studentName}`}
+                </span>
                 <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] dark:bg-slate-900">
                   {formatEnumLabel(lastRecap.connectivity)}
                   {lastRecap.interest ? ` · ${formatEnumLabel(lastRecap.interest)}` : ""}
@@ -469,6 +496,11 @@ function CallList() {
                       : "Manual"}
                 </span>
               </div>
+              {RETRY_BACKLOG_STATUSES.has(lastRecap.connectivity) && (
+                <p className="mt-1 font-medium opacity-90">
+                  Call not connected — queued in Retry Backlog so it can be retried later or reassigned to another team. Moved to next student.
+                </p>
+              )}
               {lastRecap.notes && (
                 <p className="mt-1 opacity-85">Notes: {lastRecap.notes}</p>
               )}

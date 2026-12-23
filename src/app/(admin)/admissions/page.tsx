@@ -8,7 +8,7 @@ import { apiFetch } from "@/lib/client-api";
 import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 type Student = {
-  id:string; leadId:string; student:string; code:string; course:string; coaching:string; batch?:string;
+  id:string; leadId:string; student:string; code?:string|null; course:string; coaching:string; batch?:string;
   effort:Trail["effort"]; sourceFile?:string; credited?:string; admissionId:string;
   owner?:string; team?:string; confirmedBy:string; enrolledAt:string; calls:number; connected:number;
   lastCaller?:string; lastContact?:string; visited:boolean; approved:number;
@@ -66,7 +66,7 @@ export default function AdmissionsPage(){
       {error ? <ErrorNotice message={error} onRetry={()=>setRefresh(v=>v+1)}/> : !data ? <LoadingRows rows={5}/> : !data.items.length ?
         <p className="p-10 text-center text-sm">No admissions match these filters.</p> :
         data.items.map(r=><Link href={`/leads/${r.leadId}`} key={r.id} className="grid grid-cols-2 items-start gap-4 border-b border-[var(--border-default)] p-5 text-sm hover:bg-[var(--bg-subtle)] xl:grid-cols-[1.1fr_1fr_1.3fr_1fr_1fr_auto]">
-          <div className="col-span-2 xl:col-span-1"><strong>{r.student}</strong><p className="text-xs text-[var(--text-muted)]">{r.code} · {r.course} {r.batch}</p></div>
+          <div className="col-span-2 xl:col-span-1"><strong>{r.student}</strong><p className="text-xs text-[var(--text-muted)]">{r.code ? `${r.code} · ` : ""}{r.course} {r.batch}</p></div>
           <div><p className="text-xs text-[var(--text-muted)]">Current owner</p>{r.owner || "Unassigned"}<p className="text-xs">{r.team}</p></div>
           <div><p className="flex items-center gap-1 text-xs text-[var(--text-muted)]"><PhoneCall className="size-3"/>Before admission</p>{r.connected} connected / {r.calls} logged
             <p className="text-xs text-[var(--text-secondary)]">{r.lastContact ? "Last reached by " + r.lastCaller + " · " + date(r.lastContact) : "No connection recorded"}</p></div>

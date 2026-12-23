@@ -2,7 +2,8 @@
 import {Reclaim} from "@/components/Reclaim";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, CheckCircle2, Flag, GitBranch, MapPin, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { Check, CheckCircle2, Flag, GitBranch, MapPin, PhoneMissed, Trash2, X } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
 import { Badge } from "@/components/ui/Badge";
 import { formatEnumLabel } from "@/lib/crm-constants";
@@ -15,6 +16,8 @@ interface LeadRow {
   district?: string | null;
   preferredLanguage: string;
   stage: string;
+  latestConnectivity?: string | null;
+  totalCallAttempts?: number;
   isDnc: boolean;
   customFields?: Record<string, unknown> | null;
   course: { code: string } | null;
@@ -82,6 +85,8 @@ export default function AssignmentsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
+  const [backlog, setBacklog] = useState<{ assignedBacklogCount: number; unassignedBacklogCount: number } | null>(null);
+  const [backlogTargetTeamId, setBacklogTargetTeamId] = useState("");
 
   const eligible = agents.filter(a => a.isActive && (!teamId || a.teamMemberships.some(m => m.team.id === teamId)));
   const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
@@ -99,13 +104,14 @@ export default function AssignmentsPage() {
       if (teamId) qs.set("poolTeam", teamId);
       if (district) qs.set("district", district);
       if (flaggedOnly) qs.set("flaggedForDeletion", "true");
-      const [leadsRes, usersRes, reqRes, distRes, teamsRes, meRes] = await Promise.all([
+      const [leadsRes, usersRes, reqRes, distRes, teamsRes, meRes, backlogRes] = await Promise.all([
         apiFetch<{ items: LeadRow[]; total: number; totalPages: number }>(`/api/v1/leads?${qs.toString()}`),
         apiFetch<{ users: AgentOption[] }>("/api/v1/users"),
         apiFetch<{ requests: LeadRequestRow[] }>("/api/v1/lead-requests"),
         apiFetch<{ districts: DistrictSummary[] }>("/api/v1/leads/districts"),
         apiFetch<{ teams: TeamOption[] }>("/api/v1/teams"),
         apiFetch<{ user: { role: string } }>("/api/v1/auth/me"),
+        apiFetch<{ assignedBacklogCount: number; unassignedBacklogCount: number }>("/api/v1/assignments/release-backlog").catch(() => null),
       ]);
       if (current !== generation.current) return;
       setPages(leadsRes.totalPages);
@@ -121,6 +127,7 @@ export default function AssignmentsPage() {
       setDistricts(distRes.districts);
       setTeams(teamsRes.teams);
       setActorRole(meRes.user.role);
+      setBacklog(backlogRes);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load assignment pool");
     } finally {
@@ -306,6 +313,44 @@ export default function AssignmentsPage() {
     }
   };
 
+      const handleReleaseBacklog = async () => {
+    if (!backlog || backlog.assignedBacklogCount <= 0) return;
+    const destLabel = backlogTargetTeamId
+      ? teams.find((t) => t.id === backlogTargetTeamId)?.name ?? "selected team"
+      : "shared Retry Backlog (any team)";
+    if (
+      !window.confirm(
+        `Release up to 100 not-connected leads from callers into ${destLabel}? Call history stays intact.`,
+      )
+    ) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    setResultMsg(null);
+    try {
+      const res = await apiFetch<{ releasedCount: number }>("/api/v1/assignments/release-backlog", {
+        method: "POST",
+        body: JSON.stringify({
+          sourceTeamId: teamId || null,
+          targetTeamId: backlogTargetTeamId || null,
+          limit: 100,
+          reason: `Released not-connected backlog to ${destLabel}`,
+        }),
+      });
+      setResultMsg(
+        res.releasedCount > 0
+          ? `Released ${res.releasedCount} not-connected student(s) to ${destLabel}.`
+          : "No eligible not-connected leads to release (warm follow-ups & invalid numbers are kept safe).",
+      );
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not release retry backlog");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const pendingRequests = requests.filter((r) => r.status === "PENDING");
 
   return (
@@ -386,6 +431,52 @@ export default function AssignmentsPage() {
       <details className="crm-card p-4 text-sm"><summary className="cursor-pointer font-semibold">Absent caller · Reclaim Untouched</summary>
         {agents.filter(a=>a.role==="TELECALLER").map(a=><div key={a.id} className="flex items-center justify-between border-b py-2">{a.name}<Reclaim id={a.id} name={a.name} done={loadData}/></div>)}
       </details>
+
+      {backlog && (backlog.assignedBacklogCount > 0 || backlog.unassignedBacklogCount > 0) && (
+        <div className="crm-card flex flex-wrap items-center justify-between gap-3 border-orange-300/70 bg-orange-50/40 p-4 text-xs dark:border-orange-800/60 dark:bg-orange-950/20">
+          <div className="flex items-start gap-2.5">
+            <PhoneMissed className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />
+            <div>
+              <div className="font-semibold text-orange-950 dark:text-orange-200">
+                Not-Connected Retry Backlog
+              </div>
+              <p className="mt-0.5 text-orange-900/80 dark:text-orange-200/80">
+                {backlog.assignedBacklogCount.toLocaleString("en-IN")} currently with callers ·{" "}
+                {backlog.unassignedBacklogCount.toLocaleString("en-IN")} waiting in shared Retry Backlog (call history preserved; invalid numbers &amp; warm callbacks skipped).
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/leads?pipeline=not_connected"
+              className="inline-flex h-8 items-center rounded-lg border border-orange-300 bg-white px-3 font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-700 dark:bg-slate-900 dark:text-orange-200"
+            >
+              View Not-Connected
+            </Link>
+            <select
+              aria-label="Destination for released retry backlog"
+              value={backlogTargetTeamId}
+              onChange={(e) => setBacklogTargetTeamId(e.target.value)}
+              className="h-8 rounded-lg border border-orange-300 bg-white px-2.5 text-xs dark:border-orange-700 dark:bg-slate-900"
+            >
+              <option value="">Release to Shared Pool (Any Team)</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Move to {t.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={submitting || backlog.assignedBacklogCount === 0}
+              onClick={() => void handleReleaseBacklog()}
+              className="inline-flex h-8 items-center rounded-lg bg-orange-600 px-3 font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+            >
+              Release for Retry
+            </button>
+          </div>
+        </div>
+      )}
       {/* Pending Agent Lead Requests */}
       {pendingRequests.length > 0 && (
         <div className="crm-card overflow-hidden border-amber-300 dark:border-amber-700/60">
@@ -622,7 +713,12 @@ export default function AssignmentsPage() {
                       {lead.course?.code ?? "—"} · {lead.preferredLanguage}
                     </td>
                     <td data-label="Stage" className="px-4 py-2.5">
-                      <Badge tone="neutral">{formatEnumLabel(lead.stage)}</Badge>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge tone="neutral">{formatEnumLabel(lead.stage)}</Badge>
+                        {lead.latestConnectivity && lead.latestConnectivity !== "CONNECTED" && (
+                          <Badge tone="warning">Retry ({formatEnumLabel(lead.latestConnectivity)})</Badge>
+                        )}
+                      </div>
                     </td>
                     <td data-label="Owner" className="px-4 py-2.5 text-slate-700">
                       {lead.assignedAgent?.name ?? <Badge tone="warning">Unassigned</Badge>}

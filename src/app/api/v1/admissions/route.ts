@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     return {
       effort:effort(calls,l.counsellingBookings,l.followUpTasks),credited:r.convertedByAgent?.name,
       sourceFile:l.importBatch?.fileName,admissionId:r.id,
-      id:r.id, leadId:l.id, student:l.studentName, code:r.studentIdCode ?? l.leadCode,
+      id:r.id, leadId:l.id, student:l.studentName, code:r.studentIdCode ?? null,
       course:r.course?.code ?? l.course?.code ?? "General", batch:r.batchName, coaching:r.coachingType,
       owner:l.assignedAgent?.name, team:l.assignedTeam?.name, confirmedBy:r.admittedBy.name,
       enrolledAt:r.enrolledAt, calls:calls.length, connected:connected.length,

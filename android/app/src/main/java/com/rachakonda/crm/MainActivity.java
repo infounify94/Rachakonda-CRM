@@ -64,9 +64,15 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Keep RachakondaAndroid/1 for backwards checks + RachakondaAndroid/2 for strict mode
-        s.setUserAgentString(s.getUserAgentString()+" RachakondaAndroid/1 RachakondaAndroid/2");
+        // Keep RachakondaAndroid/1 & /2 for backwards checks + vc=3 for smart update banner
+        s.setUserAgentString(s.getUserAgentString()+" RachakondaAndroid/1 RachakondaAndroid/2 RachakondaAndroid/vc=3");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            Uri u = Uri.parse(url);
+            if (trusted(u) && "/api/v1/android/download".equals(u.getPath())) {
+                downloadApkUpdate(u);
+            }
+        });
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (view.getUrl()==null || !trusted(Uri.parse(view.getUrl()))) return false;
@@ -82,7 +88,13 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
                 Uri u=r.getUrl();
                 if (!r.isForMainFrame()) return !trusted(u);
-                if (trusted(u)) return false;
+                if (trusted(u)) {
+                    if ("/api/v1/android/download".equals(u.getPath())) {
+                        downloadApkUpdate(u);
+                        return true;
+                    }
+                    return false;
+                }
                 if (!r.hasGesture()) return true;
                 if ("rscrm".equals(u.getScheme()) && "dial".equals(u.getHost()) && dialer()) {
                     String number=u.getQueryParameter("number"), token=u.getQueryParameter("token");
@@ -116,6 +128,31 @@ public final class MainActivity extends Activity {
             Uri doc=result==RESULT_OK && data!=null ? data.getData() : null;
             upload.onReceiveValue(doc!=null && "content".equals(doc.getScheme()) ? new Uri[]{doc} : null);
             upload=null;
+        }
+    }
+
+    private void downloadApkUpdate(Uri u) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm == null) {
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+                return;
+            }
+            DownloadManager.Request req = new DownloadManager.Request(u);
+            String cookies = CookieManager.getInstance().getCookie(u.toString());
+            if (cookies != null && !cookies.isEmpty()) {
+                req.addRequestHeader("Cookie", cookies);
+            }
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setTitle("Rachakonda CRM Update");
+            req.setDescription("Tap when finished to install the latest version");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Rachakonda-CRM-update.apk");
+            dm.enqueue(req);
+            notice("Downloading update… tap the notification when done to install.");
+        } catch (RuntimeException ex) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, u)); }
+            catch (ActivityNotFoundException ignored) { notice("Unable to download update."); }
         }
     }
 

@@ -582,7 +582,7 @@ function LeadsContent() {
             : pipeline === "parent_discussion"
               ? "Students waiting for parent / guardian discussion."
               : pipeline === "not_connected"
-                ? "Calls that did not connect yet — retry when due."
+                ? "Not-Connected Retry Backlog — calls that did not connect yet. Managers can release these from Assignments so other teams can retry."
                 : pipeline === "declined"
                   ? "Students marked Not Interested / Not Eligible / Enrolled Elsewhere."
                   : `Section filter · ${pipeline.replaceAll("_", " ")}`}

@@ -418,9 +418,6 @@ export default function LeadDetailPage() {
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">{lead.studentName}</h1>
-            <span className="mono-code rounded bg-slate-200/80 px-2 py-0.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              {lead.leadCode}
-            </span>
             <Badge tone={stageMeta.tone}>{stageMeta.label}</Badge>
             {lead.isDnc && <Badge tone="danger">DO NOT CONTACT</Badge>}
           </div>

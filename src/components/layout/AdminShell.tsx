@@ -35,6 +35,7 @@ import { apiFetch } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
 import { PwaInstaller } from "@/components/pwa/PwaInstaller";
+import { AppUpdateBanner } from "@/components/pwa/AppUpdateBanner";
 import { CommandSearch } from "@/components/layout/CommandSearch";
 import { useUi } from "@/components/providers/UiProvider";
 
@@ -384,6 +385,7 @@ function AdminShellInner({
         </header>
 
         <main className="crm-main min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:p-7 lg:pb-8">
+          <AppUpdateBanner />
           {activeGroup && activeGroup.items.length > 1 && (
             <nav aria-label={activeGroup.title} className="mb-3 flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--border-default)]">
               {activeGroup.items.map(({href,label}) => {

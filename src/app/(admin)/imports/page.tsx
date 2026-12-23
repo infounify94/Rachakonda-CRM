@@ -421,7 +421,7 @@ export default function ImportsPage() {
                       <td className="px-3 py-2">
                         {r.status === "NEW" && <Badge tone="success">Insert New</Badge>}
                         {r.status === "MERGE_EXISTING" && (
-                          <Badge tone="info">Merge ({r.existingLeadCode})</Badge>
+                          <Badge tone="info">Merge Existing</Badge>
                         )}
                         {r.status === "DUPLICATE_IN_FILE" && (
                           <Badge tone="warning">Duplicate in File</Badge>
