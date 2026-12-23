@@ -35,7 +35,7 @@ import { apiFetch } from "@/lib/client-api";
 import { ROLE_LABELS } from "@/lib/crm-constants";
 import { Badge } from "@/components/ui/Badge";
 import { PwaInstaller } from "@/components/pwa/PwaInstaller";
-import { AppUpdateBanner } from "@/components/pwa/AppUpdateBanner";
+import { AppUpdateBanner, AppVersionSidebarButton } from "@/components/pwa/AppUpdateBanner";
 import { CommandSearch } from "@/components/layout/CommandSearch";
 import { useUi } from "@/components/providers/UiProvider";
 
@@ -283,6 +283,7 @@ function AdminShellInner({
         <div className="border-t border-slate-800/80 p-3">
           {!compact ? (
             <>
+              <AppVersionSidebarButton />
               <div className="mb-2.5 flex items-center gap-2.5 rounded-xl bg-slate-900/90 p-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600/20 text-xs font-semibold text-blue-300 ring-1 ring-blue-500/30">
                   {initials}
