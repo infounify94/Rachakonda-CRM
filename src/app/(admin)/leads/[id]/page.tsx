@@ -133,6 +133,7 @@ export default function LeadDetailPage() {
   const timing = useManualTiming();
   const attemptKey = React.useRef<string | null>(null);
   const [dialTarget, setDialTarget] = useState<"PRIMARY" | "GUARDIAN">("PRIMARY");
+  const [pendingId, setPendingId] = useState("");
 
   // Disposition form
   const [connectivity, setConnectivity] = useState<ConnectivityDisposition | "">("");
@@ -571,7 +572,7 @@ export default function LeadDetailPage() {
                 <select
                   value={dialTarget}
                   onChange={(e) => setDialTarget(e.target.value as "PRIMARY" | "GUARDIAN")}
-                  disabled={submitting} aria-label="Phone number"
+                  disabled={submitting || pendingId === lead.id} aria-label="Phone number"
                   className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="PRIMARY">Student ({lead.primaryPhoneDisplay})</option>
@@ -580,7 +581,7 @@ export default function LeadDetailPage() {
                   )}
                 </select>
 
-                <MobileCall leadId={lead.id} target={dialTarget} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? lead.primaryPhoneDisplay : lead.guardianPhoneDisplay} blocked={submitting || lead.isDnc || !lead.allowCall} />
+                <MobileCall pending={pendingId === lead.id} leadId={lead.id} target={dialTarget} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? lead.primaryPhoneDisplay : lead.guardianPhoneDisplay} blocked={submitting || lead.isDnc || !lead.allowCall} />
               </div>
             </div>
 
@@ -609,7 +610,7 @@ export default function LeadDetailPage() {
                 </div>
               </div>
 
-              <DialReview current={lead.id} onTarget={setDialTarget}/>
+              <DialReview onPending={setPendingId} current={lead.id} onTarget={setDialTarget}/>
               {timing.fields(isConnectedSelected)}
               {isConnectedSelected && (
                 <>

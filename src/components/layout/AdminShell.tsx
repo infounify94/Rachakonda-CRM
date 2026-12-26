@@ -426,7 +426,7 @@ function AdminShellInner({
               <ol className="mt-3 list-decimal space-y-2 pl-5">
                 {!actor.single && actor.role !== "SUPERVISOR" && <li>Check <Link className="underline" href="/teams">staff</Link> and <Link className="underline" href="/imports">import students</Link>. Choose a team to reserve the file for its supervisor, or keep it in the shared reserve.</li>}
                 <li>Open <Link className="underline" href="/assignments">Assignments</Link> to distribute leads, review requests or transfer open cases.</li>
-                <li>Check <Link className="underline" href="/calls">call history</Link> by caller and date. Staff enter results and duration manually. Review <Link className="underline" href="/follow-ups">overdue callbacks</Link> with each caller.</li>
+                <li>Check <Link className="underline" href="/calls">call history</Link> by caller and date. Staff save each result. Check unfinished dials and review Android timing or manually entered duration. Review <Link className="underline" href="/follow-ups">overdue callbacks</Link> with each caller.</li>
                 <li>Review <Link className="underline" href="/payments">payments</Link> and <Link className="underline" href="/admissions">confirmed admissions</Link>. An interested student still needs follow-up.</li>
               </ol>
             </details>

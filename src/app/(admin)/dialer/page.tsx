@@ -2,7 +2,7 @@
 import {AdmissionLink} from "@/components/AdmissionLink";
 
 import { useManualTiming } from "@/components/ui/ManualTiming";
-import { MobileCall, DialReview, recordDial } from "@/components/ui/MobileCall";
+import { MobileCall, DialReview, recordDial, ReasonSheet } from "@/components/ui/MobileCall";
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -148,6 +148,8 @@ function CallList() {
   const [notes, setNotes] = useState("");
   const [followUpDueAt, setFollowUpDueAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [skipOpen, setSkipOpen] = useState(false);
+  const [pendingId, setPendingId] = useState("");
   const [lastRecap, setLastRecap] = useState<{
     leadId: string;
     studentName: string;
@@ -188,6 +190,9 @@ function CallList() {
         setQueue([result.lead]);
         setIndex(0);
         resetCallState();
+        if (new URLSearchParams(window.location.search).get("target") === "GUARDIAN" && result.lead.guardianPhoneE164) {
+          setDialTarget("GUARDIAN");
+        }
         return;
       }
       const res = await apiFetch<{ items: QueueLead[] }>(`/api/v1/leads?queue=${filterMode}&pageSize=50`);
@@ -273,8 +278,8 @@ function CallList() {
         whoSpoke: isConn ? whoSpoke : "UNKNOWN",
         objectionTags: isConn ? objectionTags : [],
         agentNotes: notes || null,
-        followUpDueAt: followUpDueAt ? new Date(`${followUpDueAt}:00+05:30`).toISOString() : null,
-        followUpReason: followUpDueAt ? "Mobile callback" : null,
+        followUpDueAt: !terminal && followUpDueAt ? new Date(`${followUpDueAt}:00+05:30`).toISOString() : null,
+        followUpReason: !terminal && followUpDueAt ? "Mobile callback" : null,
       };
       attemptKey.current ??= crypto.randomUUID();
       const saveRes = await apiFetch<{
@@ -373,6 +378,10 @@ function CallList() {
     }
   };
 
+  const pending = !!currentLead && pendingId === currentLead.id;
+  const terminal = INTEREST_DISPOSITIONS.some((i) => i.value === interest && i.suggestedStage === "CLOSED_NOT_CONVERTED");
+  const resultLabel = INTEREST_DISPOSITIONS.find((i) => i.value === interest)?.label;
+  const goToResult = () => document.getElementById("manual-outcome")?.scrollIntoView({ block: "start", behavior: "smooth" });
   const canSave = !!connectivity && (connectivity !== "CONNECTED" || (!!interest && (interest !== "CALLBACK_REQUESTED" || !!followUpDueAt)));
   const isConnected = connectivity === "CONNECTED";
   const progressPct = queue.length > 0 ? Math.round(((index + 1) / queue.length) * 100) : 0;
@@ -448,7 +457,40 @@ function CallList() {
 
       {error && <ErrorNotice message={error} onRetry={currentLead ? () => setError(null) : loadQueue} />}
 
-      <DialReview current={currentLead?.id} onTarget={setDialTarget} />
+      {skipOpen && currentLead && (
+        <ReasonSheet
+          student={currentLead.studentName}
+          dirty={dirty}
+          pending={pending}
+          action="SKIP"
+          close={() => setSkipOpen(false)}
+          onResult={
+            pending || dirty
+              ? () => {
+                  setSkipOpen(false);
+                  goToResult();
+                }
+              : undefined
+          }
+          submit={async (reason) => {
+            await recordDial(currentLead.id, "SKIP", dialTarget, reason);
+            resetCallState();
+            setError(null);
+            if (focused || queue.length === 1) {
+              const filters = new URLSearchParams(window.location.search).get("filters");
+              router.replace(filters ? "/leads?" + new URLSearchParams(filters).toString() : "/leads");
+            } else {
+              setIndex((index + 1) % queue.length);
+              window.scrollTo(0, 0);
+            }
+            showToast({
+              title: pending ? "Skipped · Finish later in Call history" : "Student skipped",
+              tone: "success",
+            });
+          }}
+        />
+      )}
+      <DialReview onPending={setPendingId} current={currentLead?.id} onTarget={setDialTarget} />
       {lastRecap && (
         <section
           role="status"
@@ -614,22 +656,10 @@ function CallList() {
               </button>
               <button
                 type="button"
-                disabled={submitting || index + 1 >= queue.length}
-                onClick={async() => {
-                  if(connectivity==="CONNECTED"){setError("Save the conversation result before moving to another student.");return}
-                  if(dirty){if(!confirm("Discard the unsaved form? If you spoke, cancel and save the result first."))return;}
-                  const reason=prompt("Why skip this student? If you spoke, save the result first. Unfinished dials remain pending.");
-                  if(!reason)return;
-                  setSubmitting(true);
-                  try{
-                    await recordDial(currentLead.id,"SKIP",dialTarget,reason);
-                    resetCallState();
-                    setIndex((i) => Math.min(queue.length - 1, i + 1));
-                  }catch(e){setError(e instanceof Error?e.message:"Skip failed")}
-                  finally{setSubmitting(false)}
-                }}
+                disabled={submitting || skipOpen}
+                onClick={() => setSkipOpen(true)}
                 aria-label="Skip student"
-                className="inline-flex h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                className="inline-flex h-11 items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
               >
                 Skip <SkipForward className="h-3.5 w-3.5" />
               </button>
@@ -684,7 +714,7 @@ function CallList() {
                   <select
                     value={dialTarget}
                     onChange={(e) => {timing.reset(); setDialTarget(e.target.value as "PRIMARY" | "GUARDIAN")}}
-                    disabled={submitting}
+                    disabled={submitting || pending}
                     aria-label="Choose number to dial"
                     className="h-11 min-w-0 appearance-none rounded-xl border border-slate-700 bg-slate-900 pl-3 pr-8 text-xs font-semibold text-white"
                   >
@@ -694,7 +724,7 @@ function CallList() {
                     )}
                   </select>
 
-                  <MobileCall leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+                  <MobileCall pending={pending} leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -762,7 +792,7 @@ function CallList() {
             </div>
 
             {/* Right: One-Tap Disposition Sheet */}
-            <form id="manual-outcome" onSubmit={handleSaveAndNext} className="crm-card space-y-5 p-5 lg:col-span-7">
+            <form id="manual-outcome" style={{ scrollMarginTop: "6rem" }} onSubmit={handleSaveAndNext} className="crm-card space-y-5 p-5 lg:col-span-7">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   {lang === "te" ? "1. కాల్ కలిసిందా?" : "1. Was the call connected?"}
@@ -865,7 +895,11 @@ function CallList() {
                           <button
                             key={i.value}
                             type="button"
-                            onClick={() => setInterest(i.value)}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setInterest(i.value);
+                              if (i.suggestedStage === "CLOSED_NOT_CONVERTED") setFollowUpDueAt("");
+                            }}
                             className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
                               selected
                                 ? i.triggersDnc
@@ -915,6 +949,7 @@ function CallList() {
               )}
 
               {/* Smart Follow-up Presets (IST) */}
+              {!terminal && (
               <div className="border-t border-[var(--border-default)] pt-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
                   <CalendarClock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -954,9 +989,11 @@ function CallList() {
                   value={followUpDueAt}
                   onChange={(e) => setFollowUpDueAt(e.target.value)}
                   aria-label="Follow-up date and time in IST"
+                  required={interest === "CALLBACK_REQUESTED"}
                   className="mt-2.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:w-64 dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
+              )}
 
               <div>
                 <label
@@ -975,9 +1012,14 @@ function CallList() {
                 />
               </div>
 
+              {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
               {/* Desktop & Mobile Save Actions — Save Only is ALWAYS primary! */}
               <div className="space-y-2.5 border-t border-[var(--border-default)] pt-4">
-                <div className="hidden justify-end lg:flex">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p role="status" className="text-sm font-semibold">
+                    {resultLabel || (!connectivity ? "Choose a call result" : isConnected ? "Choose student interest" : connectivity.replaceAll("_", " "))}
+                    {interest === "CALLBACK_REQUESTED" && !followUpDueAt ? " · Select a callback time" : ""}
+                  </p>
                   <button
                     type="submit"
                     disabled={submitting || !canSave}
@@ -1009,7 +1051,7 @@ function CallList() {
 
           {/* Mobile Sticky Thumb-Zone Bar (sits cleanly above bottom tab bar) */}
           <div className="dial-actions fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
-            <MobileCall leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+            <MobileCall pending={pending} leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
             <button
               type="submit" form="manual-outcome"
               disabled={submitting || !canSave}

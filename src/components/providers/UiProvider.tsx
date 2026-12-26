@@ -68,12 +68,12 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       {/* Accessible Toast Stack */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-4 bottom-20 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 lg:bottom-4"
+        className="pointer-events-none fixed right-4 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] lg:top-auto z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 lg:bottom-4"
       >
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 shadow-lg"
+            className="pointer-events-none flex items-start gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 shadow-lg"
           >
             {t.tone === "success" && (
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -91,7 +91,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => dismissToast(t.id)}
-              className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              className="pointer-events-auto rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               aria-label="Dismiss notification"
             >
               <X className="h-3.5 w-3.5" />

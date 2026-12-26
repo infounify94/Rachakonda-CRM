@@ -126,7 +126,7 @@ export async function saveOutcome(
       });
     }
     let followUp = null;
-    if (followUpDue && !validation.triggersDnc) {
+    if (followUpDue && !validation.triggersDnc && validation.suggestedStage !== "CLOSED_NOT_CONVERTED") {
       followUp = await tx.followUpTask.create({
         data: {
           leadId: call.leadId,
@@ -164,6 +164,12 @@ export async function saveOutcome(
         ? call.lead.stage
         : validation.suggestedStage;
 
+    if (nextStage === "CLOSED_NOT_CONVERTED" && !validation.triggersDnc) {
+      await tx.followUpTask.updateMany({
+        where: { leadId: call.leadId, status: "PENDING" },
+        data: { status: "CANCELLED" },
+      });
+    }
     if (validation.triggersDnc) {
       await tx.followUpTask.updateMany({
         where: { leadId: call.leadId, status: "PENDING" },

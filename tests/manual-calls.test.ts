@@ -42,6 +42,19 @@ describe("manual mobile calls", () => {
     return { tx, save };
   }
 
+  it("does not leave a callback on a declined student", async () => {
+    const { tx, save } = setup();
+    await save({ connectivityDisposition: "CONNECTED", interestDisposition: "NOT_INTERESTED", followUpDueAt: "2030-01-01T10:00:00Z" });
+    expect(tx.followUpTask.create).not.toHaveBeenCalled();
+    expect(tx.followUpTask.updateMany).toHaveBeenCalledWith({ where: { leadId: "student", status: "PENDING" }, data: { status: "CANCELLED" } });
+  });
+  it("keeps a requested callback with the interested student", async () => {
+    const { tx, save } = setup();
+    await save({ connectivityDisposition: "CONNECTED", interestDisposition: "INTERESTED", followUpDueAt: "2030-01-01T10:00:00Z" });
+    expect(tx.followUpTask.create).toHaveBeenCalledTimes(1);
+    expect(tx.lead.update.mock.calls[0][0].data.stage).toBe("QUALIFIED_INTERESTED");
+  });
+
   it("records a manual result without pretending to measure duration", async () => {
     const { tx, save } = setup();
     await save({ connectivityDisposition: "CONNECTED", interestDisposition: "INTERESTED", connectedDurationSeconds: 90 });
