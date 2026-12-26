@@ -160,12 +160,20 @@ export async function POST(
         };
 
   const created = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM leads WHERE id=${lead.id}::uuid FOR UPDATE`;
+    const current=await tx.lead.findFirst({
+      where:{AND:[scopeWhere,{id:lead.id,assignedAgentId:lead.assignedAgentId,isDnc:false}]},select:{id:true}
+    });
+    if(!current) return null;
+    const pending=outcome?await tx.pendingDial.findUnique({where:{leadId_agentId:{leadId:lead.id,agentId:auth.actor.id}}}):null;
+    if(pending && pending.target!==parsed.data.dialedNumberType)return null;
+    if(pending)await tx.pendingDial.delete({where:{id:pending.id}});
     const call = await tx.callRecord.create({
       data: {
         id: callId,
         leadId: lead.id,
         agentId: auth.actor.id,
-        startedAt: reportedStart,
+        startedAt: reportedStart ?? pending?.createdAt,
         endedAt: reportedEnd,
         // Client-reported metadata only. Talk duration excludes ringing on standard Android CallLog.DURATION.
         rawProviderPayload: fromAndroid
@@ -221,6 +229,13 @@ export async function POST(
     }
     return call;
   });
+
+  if (!created) {
+    return NextResponse.json(
+      { message: "Check ownership and the number originally dialed, then refresh." },
+      { status: 409 },
+    );
+  }
 
   // Best-effort post-call brochure email & WhatsApp link for interested students (never blocks saving call!)
   let brochureNotification: {
@@ -294,7 +309,6 @@ export async function POST(
       whatsappUrl,
     };
   }
-
   return NextResponse.json(
     {
       call: created,

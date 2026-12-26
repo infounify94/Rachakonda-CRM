@@ -1,3 +1,4 @@
+import {priorityLead} from "../leads/priority";
 import type { AssignmentMode, Lead, User, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/server/modules/audit";
@@ -54,6 +55,7 @@ export function selectBestAgentForLead(
 }
 
 interface AssignmentOptions {
+  priorityHandoff?: boolean;
   dryRun?: boolean;
   absentId?: string;
   teamId?: string;
@@ -95,11 +97,15 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
       orderBy: { id: "asc" },
     });
 
+    const protectedIds = new Set((await tx.lead.findMany({
+      where:{AND:[priorityLead,{id:{in:leads.map(l=>l.id)}}]},select:{id:true},
+    })).map(l=>l.id));
+
     const eligibleAgentsRaw = await tx.user.findMany({
       where: {
         isActive: true,
         ...(params.absentId ? {id:{not:params.absentId}} : {}),
-        role: targetAgentId ? { in: ["TELECALLER", "COUNSELLOR"] } : "TELECALLER",
+        role: params.priorityHandoff && allowed ? "TELECALLER" : targetAgentId ? { in: ["TELECALLER", "SUPERVISOR", "COUNSELLOR"] } : "TELECALLER",
         OR: [{teamMemberships: {some: membership}}, ...(!teams ? [{teamMemberships: {none: {}}}] : [])],
         ...(targetAgentId ? { id: targetAgentId } : {}),
       },
@@ -150,6 +156,10 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
         skipped.push({leadId: lead.id, reason: "Stage or ownership changed. Refresh the list."});
         continue;
       }
+      if (protectedIds.has(lead.id) && !params.priorityHandoff) {
+        skipped.push({leadId:lead.id,reason:"Protected callback or admission. Explicit handoff required."});
+        continue;
+      }
       if (lead.customFields && typeof lead.customFields === "object" && "deletionFlag" in lead.customFields) {
         skipped.push({leadId:lead.id, reason:"Marked for deletion"});
         continue;
@@ -159,7 +169,11 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
         continue;
       }
 
-      const reserved = !lead.assignedAgentId ? lead.assignedTeamId : null;
+      const ownTransfer=params.priorityHandoff && allowed;
+      if(ownTransfer && (lead.assignedAgentId!==actorId || !lead.assignedTeamId || !allowed.includes(lead.assignedTeamId))){
+        skipped.push({leadId:lead.id,reason:"Transfer only your own students within your team."});continue;
+      }
+      const reserved = !lead.assignedAgentId || ownTransfer ? lead.assignedTeamId : null;
       const others = candidates.filter(c => c.id !== lead.assignedAgentId && (!reserved || c.teamIds?.includes(reserved)));
       const chosen = targetAgentId
         ? others.find((c) => c.id === targetAgentId) ?? null
@@ -209,7 +223,7 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
           {
             actorId,
             leadId: lead.id,
-            action: "LEAD_ASSIGNED",
+            action: protectedIds.has(lead.id) ? "PRIORITY_LEAD_TRANSFERRED" : "LEAD_ASSIGNED",
             entityType: "Lead",
             entityId: lead.id,
             summary: `Assigned lead ${lead.leadCode} to ${chosen.name} (${mode})`,
@@ -219,8 +233,11 @@ export async function allocate(tx: Prisma.TransactionClient, params: AssignmentO
         );
 
         if (previousAgentId) {
+          if (protectedIds.has(lead.id)) {
+            await tx.counsellingBooking.updateMany({where:{leadId:lead.id,counsellorId:previousAgentId,status:"BOOKED"},data:{counsellorId:chosen.id}});
+          }
           await tx.followUpTask.updateMany({
-            where: {leadId: lead.id, assignedToId: previousAgentId, status: "PENDING"},
+            where: {leadId: lead.id, status: "PENDING"},
             data: {assignedToId: chosen.id},
           });
         }

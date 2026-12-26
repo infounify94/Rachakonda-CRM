@@ -82,6 +82,7 @@ export async function GET(request: Request) {
 
   const baseCallWhere: Prisma.CallRecordWhereInput = {
     ...loggedCall,
+    ...(auth.actor.role === "COUNSELLOR" ? { agent: { role: { not: "SUPER_ADMIN" } } } : {}),
     startedAt: { gte: rangeStart, lte: effectiveEnd },
     lead: scopeWhere,
     ...(isTelecaller ? { agentId: auth.actor.id } : {}),

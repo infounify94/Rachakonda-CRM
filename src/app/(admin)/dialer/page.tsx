@@ -2,7 +2,7 @@
 import {AdmissionLink} from "@/components/AdmissionLink";
 
 import { useManualTiming } from "@/components/ui/ManualTiming";
-import { MobileCall } from "@/components/ui/MobileCall";
+import { MobileCall, DialReview, recordDial } from "@/components/ui/MobileCall";
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -165,6 +165,13 @@ function CallList() {
   } | null>(null);
   const [sendingBrochure, setSendingBrochure] = useState(false);
 
+  const dirty=!!(connectivity||notes.trim()||interest||followUpDueAt||missed);
+  useEffect(()=>{
+    if(!dirty)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true};
+    window.addEventListener("beforeunload",warn);
+    return ()=>window.removeEventListener("beforeunload",warn);
+  },[dirty]);
   const queueVersion=React.useRef(0);
   const [focused,setFocused]=useState(false);
   const loadQueue = useCallback(async () => {
@@ -284,6 +291,7 @@ function CallList() {
         body: JSON.stringify({ mode: "manual", dialedNumberType: dialTarget, outcome: outcomePayload }),
       });
       attemptKey.current = null;
+      window.dispatchEvent(new Event("dial-update"));
 
       const b = saveRes?.brochureNotification ?? null;
       const recapData = {
@@ -406,7 +414,7 @@ function CallList() {
           <div className={focused?"hidden":"inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900"}>
             <button
               type="button"
-              disabled={submitting || loading} onClick={() => setFilterMode("untouched")}
+              disabled={dirty || submitting || loading} onClick={() => setFilterMode("untouched")}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 filterMode === "untouched"
                   ? "bg-blue-600 text-white"
@@ -417,7 +425,7 @@ function CallList() {
             </button>
             <button
               type="button"
-              disabled={submitting || loading} onClick={() => setFilterMode("all_active")}
+              disabled={dirty || submitting || loading} onClick={() => setFilterMode("all_active")}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 filterMode === "all_active"
                   ? "bg-blue-600 text-white"
@@ -429,7 +437,7 @@ function CallList() {
           </div>
           <button
             type="button"
-            disabled={submitting || loading} onClick={loadQueue}
+            disabled={dirty || submitting || loading} onClick={loadQueue}
             aria-label="Reload calling queue"
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
@@ -440,6 +448,7 @@ function CallList() {
 
       {error && <ErrorNotice message={error} onRetry={currentLead ? () => setError(null) : loadQueue} />}
 
+      <DialReview current={currentLead?.id} onTarget={setDialTarget} />
       {lastRecap && (
         <section
           role="status"
@@ -560,7 +569,6 @@ function CallList() {
           </div>
         </section>
       )}
-
       {loading ? (
         <div className="crm-card">
           <LoadingRows rows={6} />
@@ -594,25 +602,34 @@ function CallList() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                disabled={submitting || index === 0}
+                disabled={dirty || submitting || index === 0}
                 onClick={() => {
                   resetCallState();
                   setIndex((i) => Math.max(0, i - 1));
                 }}
                 aria-label="Previous student"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 disabled={submitting || index + 1 >= queue.length}
-                onClick={() => {
-                  resetCallState();
-                  setIndex((i) => Math.min(queue.length - 1, i + 1));
+                onClick={async() => {
+                  if(connectivity==="CONNECTED"){setError("Save the conversation result before moving to another student.");return}
+                  if(dirty){if(!confirm("Discard the unsaved form? If you spoke, cancel and save the result first."))return;}
+                  const reason=prompt("Why skip this student? If you spoke, save the result first. Unfinished dials remain pending.");
+                  if(!reason)return;
+                  setSubmitting(true);
+                  try{
+                    await recordDial(currentLead.id,"SKIP",dialTarget,reason);
+                    resetCallState();
+                    setIndex((i) => Math.min(queue.length - 1, i + 1));
+                  }catch(e){setError(e instanceof Error?e.message:"Skip failed")}
+                  finally{setSubmitting(false)}
                 }}
                 aria-label="Skip student"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                className="inline-flex h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
               >
                 Skip <SkipForward className="h-3.5 w-3.5" />
               </button>
@@ -677,7 +694,7 @@ function CallList() {
                     )}
                   </select>
 
-                  <MobileCall dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+                  <MobileCall leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -741,6 +758,7 @@ function CallList() {
                   );
                 })()}
               </div>
+
             </div>
 
             {/* Right: One-Tap Disposition Sheet */}
@@ -991,7 +1009,7 @@ function CallList() {
 
           {/* Mobile Sticky Thumb-Zone Bar (sits cleanly above bottom tab bar) */}
           <div className="dial-actions fixed right-0 bottom-16 left-0 z-20 flex items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
-            <MobileCall dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
+            <MobileCall leadId={currentLead.id} target={dialTarget} blocked={submitting} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? currentLead.primaryPhoneDisplay : currentLead.guardianPhoneDisplay} />
             <button
               type="submit" form="manual-outcome"
               disabled={submitting || !canSave}

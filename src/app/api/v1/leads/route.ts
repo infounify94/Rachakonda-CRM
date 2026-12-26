@@ -1,3 +1,4 @@
+import {reserveOrTeam} from "@/server/auth/rbac";
 import { studentFilters } from "@/server/modules/leads/pipeline";
 import { queueFilter, queueOrder } from "@/server/modules/calls/queue";
 import crypto from "node:crypto";
@@ -71,23 +72,15 @@ export async function GET(request: Request) {
 
   // Supervisors can view & assign from the shared unassigned reserve pool (district-wise).
   const isSupervisor = auth.actor.role === "SUPERVISOR";
-  const supTeams = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
   const canViewSharedUnassigned = isSupervisor && (pool === "unassigned" || unassignedOnly || flaggedForDeletion);
   const filters: Prisma.LeadWhereInput[] = [
-    canViewSharedUnassigned
-      ? {
-          OR: [
-            { assignedAgentId: null, assignedTeamId: null },
-            ...(supTeams.length > 0 ? [{ assignedTeamId: { in: supTeams } }] : []),
-            { assignedAgentId: auth.actor.id },
-          ],
-        }
-      : scopeWhere,
+    canViewSharedUnassigned ? reserveOrTeam(auth.actor) : scopeWhere,
   ];
 
   const pipeline = url.searchParams.get("pipeline");
   if (pipeline && Object.hasOwn(studentFilters,pipeline)) filters.push(studentFilters[pipeline as keyof typeof studentFilters]);
   const queue = url.searchParams.get("queue");
+  if(queue && auth.actor.role==="SUPERVISOR")filters.push({assignedAgentId:auth.actor.id});
   if (queue) filters.push(queueFilter(queue === "untouched"));
   if (search) {
     const phoneAttempt = normalizeIndianPhone(search);
@@ -219,6 +212,8 @@ export async function POST(request: Request) {
   });
 
   if (existing) {
+    if (!await prisma.lead.findFirst({where:{AND:[{id:existing.id},buildLeadScopeWhere(auth.actor)]},select:{id:true}}))
+      return NextResponse.json({message:"This number cannot be added. Ask your team lead."},{status:409});
     const patch = buildNonDestructiveMerge(existing, {
       studentName: parsed.data.studentName,
       guardianName: parsed.data.guardianName,

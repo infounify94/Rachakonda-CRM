@@ -20,6 +20,7 @@ export type WeeklyRow = {
   revenue:number; target:number; met:number; eod:number;
 };
 export type WeeklyData = {
+  canExport?:boolean;
   days:{date:string; calls:number; connected:number; interested:number; admissions:number}[];
   teams:{id:string;name:string}[];
   rows: WeeklyRow[];

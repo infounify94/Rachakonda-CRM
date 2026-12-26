@@ -6,8 +6,9 @@ import { studentFilters } from "@/server/modules/leads/pipeline";
 export const dynamic = "force-dynamic";
 
 export async function GET(request:Request) {
-  const auth=await requireApiAuth(request,{permission:"leads:assign"});
+  const auth=await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
+  if(!["SUPER_ADMIN","ADMIN","SUPERVISOR","COUNSELLOR"].includes(auth.actor.role))return new Response(null,{status:403});
   const scope=buildLeadScopeWhere(auth.actor);
   const teamIds=auth.actor.role==="SUPERVISOR" ? [...auth.actor.teamIds,...auth.actor.ledTeamIds] : null;
   const team=teamIds ? {teamMemberships:{some:{teamId:{in:teamIds}}}} : {};
@@ -17,7 +18,7 @@ export async function GET(request:Request) {
     const assigned=await tx.lead.count({where:{AND:[scope,studentFilters.assigned]}});
     const requests=await tx.leadRequest.count({where:{status:"PENDING",agent:team}});
     const users=await tx.user.findMany({
-      where:{...team,OR:[{role:"TELECALLER",isActive:true},{assignedLeads:{some:scope}}]},
+      where:{...team,...(auth.actor.role==="COUNSELLOR"?{role:{not:"SUPER_ADMIN" as const}}:{}),OR:[{role:"TELECALLER",isActive:true},{assignedLeads:{some:scope}}]},
       select:{id:true,name:true,isActive:true,role:true},orderBy:{name:"asc"},
     });
     const rows=users.map(u=>({...u,counts:{} as Record<string,number>}));

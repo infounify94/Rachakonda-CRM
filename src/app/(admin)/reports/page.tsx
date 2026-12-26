@@ -21,7 +21,7 @@ import { ErrorNotice, LoadingRows } from "@/components/ui/StateNotice";
 
 interface ReportSummary {
   reportDate: string;
-  canExport: boolean;
+  canExport: boolean; canViewRevenue:boolean;
   totalLeads: number;
   totalAdmissions: number;
   districtBreakdown: { district: string; total: number; interested: number; admitted: number }[];
@@ -41,9 +41,6 @@ interface ReportSummary {
     attendedVisits: number;
     approvedRegs: number;
     approvedFeeTotalInr: number;
-    incentivePerVisitInr: number;
-    incentivePerAdmissionInr: number;
-    estimatedIncentiveInr: number;
   }[];
 }
 
@@ -53,7 +50,6 @@ const EXPORT_CARDS = [
   { key: "payments", title: "₹2,500 Fee Ledger", desc: "UTR numbers, TL Pre-Check & Admin Approval audit" },
   { key: "visits", title: "Institute Visits", desc: "Booked vs Attended vs No-Show & Show-Up Tracker" },
   { key: "attendance", title: "Staff Attendance", desc: "Login activity, Online/Break minutes & daily call target" },
-  { key: "incentives", title: "Incentive Statement", desc: "Attended visits + Approved ₹2,500 registrations payout" },
 ];
 
 export default function ReportsPage() {
@@ -107,7 +103,7 @@ export default function ReportsPage() {
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Reports, Attendance & Incentives
+              Reports & attendance
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -125,7 +121,7 @@ export default function ReportsPage() {
         </button>
       </div>
 
-      {data.canExport && <Revenue refresh={data}/>}
+      {data.canViewRevenue && <Revenue refresh={data}/>}
       {/* 1-Click Audited Exports */}
       {data.canExport && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -156,13 +152,13 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {/* Attendance & Incentive Estimator Table */}
+      {/* Attendance Table */}
       <div className="crm-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Award className="h-4 w-4 text-amber-600" />
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Today&apos;s Attendance & Incentive Estimator
+              Today&apos;s Attendance
             </h2>
           </div>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -180,7 +176,6 @@ export default function ReportsPage() {
                 <th className="px-3 py-2.5">Online / Break</th>
                 <th className="px-3 py-2.5">Visits</th>
                 <th className="px-3 py-2.5">Credited enrolments</th>
-                <th className="px-4 py-2.5 text-right">Est. Incentive</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-default)]">
@@ -233,12 +228,6 @@ export default function ReportsPage() {
                         (₹{u.approvedFeeTotalInr.toLocaleString("en-IN")})
                       </span>
                     )}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
-                    <span className="inline-flex items-center justify-end gap-0.5">
-                      <IndianRupee className="h-3 w-3" />
-                      {u.estimatedIncentiveInr.toLocaleString("en-IN")}
-                    </span>
                   </td>
                 </tr>
               ))}

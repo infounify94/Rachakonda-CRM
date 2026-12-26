@@ -27,7 +27,7 @@ export default function Weekly(){
   const top=Math.max(0,...(data?.rows.map(r=>r.admissions)??[]));
   function employee(r:WeeklyRow){
     return <div className="min-w-36 break-words text-left"><strong>{r.name}</strong>
-      <div className="mt-1 text-xs font-normal text-[var(--text-secondary)]">{r.role==="COUNSELLOR"?"Counsellor":"Telecaller"} · {r.target} calls/day</div>
+      <div className="mt-1 text-xs font-normal text-[var(--text-secondary)]">{r.role==="COUNSELLOR"?"Department Incharge":r.role==="SUPERVISOR"?"Team Lead":"Telecaller"} · {r.target} calls/day</div>
       {top && r.admissions===top ? <span className="text-xs text-emerald-700 dark:text-emerald-300">Most enrolments</span> :
        !r.calls && !r.name.endsWith("(inactive)") ? <span className="text-xs text-[var(--text-secondary)]">No logged calls</span> : null}</div>;
   }
@@ -35,14 +35,14 @@ export default function Weekly(){
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-bold">Weekly performance</h1>
         <p className="text-sm text-[var(--text-secondary)]">Monday to Sunday · India time</p></div>
-      <a href={url+"&format=csv"} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white"><Download size={16}/>Export CSV</a>
+      {data?.canExport&&<a href={url+"&format=csv"} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white"><Download size={16}/>Export CSV</a>}
     </header>
     <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 [&_select]:h-11 [&_select]:min-w-0 [&_select]:rounded-xl [&_select]:border [&_select]:px-2 [&_select]:text-sm">
       <select aria-label="Week" value={week} onChange={e=>setWeek(e.target.value)}>
         {Array.from({length:53},(_,i)=>{const days=istWeek(i).days;return <option key={i} value={i}>{i===0?"This week":i===1?"Last week":label(days[0])+" "+days[0].slice(0,4)}</option>})}
       </select>
       <select aria-label="Team" value={team} onChange={e=>setTeam(e.target.value)}><option value="">All teams</option>{data?.teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>
-      <select aria-label="Role" value={role} onChange={e=>setRole(e.target.value)}><option value="">Both roles</option><option value="TELECALLER">Telecaller</option><option value="COUNSELLOR">Counsellor</option></select>
+      <select aria-label="Role" value={role} onChange={e=>setRole(e.target.value)}><option value="">All calling roles</option><option value="SUPERVISOR">Team Lead</option><option value="TELECALLER">Telecaller</option><option value="COUNSELLOR">Department Incharge</option></select>
       <select aria-label="Sort by" value={sort} onChange={e=>setSort(e.target.value)}><option value="admissions">Enrolments</option><option value="calls">Calls</option><option value="connected">Connected</option><option value="revenue">Revenue</option></select>
     </div>
     {error?<p role="alert">{error}</p>:!data?<p>Loading performance…</p>:<>

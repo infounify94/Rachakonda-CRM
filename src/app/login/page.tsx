@@ -109,7 +109,7 @@ export default function LoginPage() {
       } else if (res.user.role === "SUPER_ADMIN" || res.user.role === "ADMIN") {
         router.push("/command");
       } else {
-        router.push("/overview");
+        router.push(res.user.role==="AUDITOR"?"/admissions":res.user.role==="COUNSELLOR"?"/reports":"/overview");
       }
       router.refresh();
     } catch (err) {

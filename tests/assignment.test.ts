@@ -63,12 +63,12 @@ describe("selectBestAgentForLead", () => {
 
 describe("allocation batches", () => {
   const options = {actorId:"manager", leadIds:["1","2","3","4"], mode:"ROUND_ROBIN" as const, reason:"Test"};
-  function setup(reserved: string | null = null, owner: string | null = null) {
+  function setup(reserved: string | null = null, owner: string | null = null, protectedLead=false) {
     const updates: unknown[] = [];
     const callbacks: unknown[] = [];
     const tx = {
       lead: {
-        findMany: async () => options.leadIds.map(id => ({
+        findMany: async ({select}:{select?:unknown}) => select ? (protectedLead ? options.leadIds.map(id=>({id})) : []) : options.leadIds.map(id => ({
           id, stage:"NEW", isDnc:false, allowCall:true, assignedTeamId:reserved, assignedAgentId:owner,
         })),
         update: async (data:unknown) => updates.push(data),
@@ -79,6 +79,7 @@ describe("allocation batches", () => {
       }))},
       leadAssignment: {create: async (data:unknown) => updates.push(data)},
       auditLog: {create: async (data:unknown) => updates.push(data)},
+      counsellingBooking:{updateMany:async()=>({count:0})},
       followUpTask: {updateMany: async (data:unknown) => callbacks.push(data)},
     } as unknown as Parameters<typeof allocate>[0];
     return {tx,updates,callbacks};
@@ -96,11 +97,13 @@ describe("allocation batches", () => {
     expect((await allocate(setup("t9").tx,options)).skipped).toHaveLength(4);
   });
   it("never overwrites a newly claimed lead and transfers pending callbacks on explicit reassignment",async()=>{
-    const {tx,callbacks,updates}=setup("t1","a2");
+    const {tx,callbacks,updates}=setup("t1","a2",true);
     expect((await allocate(tx,{...options,pool:"unassigned"})).skipped).toHaveLength(4);
     expect(updates).toHaveLength(0);
-    await allocate(tx,{...options,pool:"owned"});
+    expect((await allocate(tx,{...options,pool:"owned"})).skipped).toHaveLength(4);
+    expect(callbacks).toHaveLength(0);
+    await allocate(tx,{...options,pool:"owned",priorityHandoff:true});
     expect(callbacks).toHaveLength(4);
-    expect(callbacks[0]).toEqual({where:{leadId:"1",assignedToId:"a2",status:"PENDING"},data:{assignedToId:"a3"}});
+    expect(callbacks[0]).toEqual({where:{leadId:"1",status:"PENDING"},data:{assignedToId:"a3"}});
   });
 });

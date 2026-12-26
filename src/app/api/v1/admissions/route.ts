@@ -14,8 +14,9 @@ const query = z.object({
 });
 
 export async function GET(request: Request) {
-  const auth = await requireApiAuth(request, { permission: "calls:execute" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
+  if(auth.actor.role==="MARKETING")return new Response(null,{status:403});
   const params = query.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!params.success) return NextResponse.json({message:"Invalid admission filters"}, {status:400});
   const { days, page, q, owner } = params.data;
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
           followUpTasks:{select:{assignedTo:{select:{id:true,name:true}},status:true}},
           id:true, studentName:true, leadCode:true, assignedAgent:{select:{name:true}},
           assignedTeam:{select:{name:true}}, course:{select:{code:true}},
-          callRecords:{where:auth.actor.role==="TELECALLER"?{...loggedCall,agentId:auth.actor.id}:loggedCall, orderBy:{startedAt:"desc"},select:{
+          callRecords:{where:auth.actor.role==="TELECALLER"?{...loggedCall,agentId:auth.actor.id}:auth.actor.role==="COUNSELLOR"?{...loggedCall,agent:{role:{not:"SUPER_ADMIN"}}}:loggedCall, orderBy:{startedAt:"desc"},select:{
             startedAt:true, connectivityDisposition:true, agent:{select:{id:true,name:true}},
           }},
           counsellingBookings:{select:{status:true,bookedBy:{select:{id:true,name:true}},attendedAt:true}},
@@ -50,7 +51,11 @@ export async function GET(request: Request) {
       },
     }),
   ]);
-  return NextResponse.json({total, pages:Math.ceil(total/limit), items:records.map(r=>{
+  const counts=["ADMIN","SUPER_ADMIN","AUDITOR","COUNSELLOR"].includes(auth.actor.role) ?
+    await prisma.admissionRecord.groupBy({by:["convertedByAgentId"],where,_count:{_all:true}}):[];
+  const people=counts.length?await prisma.user.findMany({where:{id:{in:counts.flatMap(c=>c.convertedByAgentId?[c.convertedByAgentId]:[])}},select:{id:true,name:true,role:true}}):[];
+  const breakdown=counts.map(c=>({...people.find(p=>p.id===c.convertedByAgentId),count:c._count._all}));
+  return NextResponse.json({total,breakdown, pages:Math.ceil(total/limit), items:records.map(r=>{
     const l=r.lead;
     const calls=l.callRecords.filter(c=>c.startedAt <= r.enrolledAt);
     const connected=calls.filter(c=>c.connectivityDisposition==="CONNECTED");

@@ -1,3 +1,4 @@
+import {reserveOrTeam} from "@/server/auth/rbac";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -5,6 +6,7 @@ import { buildLeadScopeWhere, requireApiAuth } from "@/server/auth/rbac";
 import { assignLeadsTransactionally } from "@/server/modules/assignments/assignment-engine";
 
 const assignSchema = z.object({
+  priorityHandoff: z.boolean().default(false),
   dryRun: z.boolean().default(false),
   pool: z.enum(["unassigned", "owned"]).optional(),
   teamId: z.string().uuid().optional(),
@@ -43,17 +45,18 @@ export async function POST(request: Request) {
     );
   }
 
+  if(parsed.data.priorityHandoff) {
+    if(!["SUPER_ADMIN","SUPERVISOR"].includes(auth.actor.role)) return NextResponse.json({message:"Super Admin access required."},{status:403});
+    if(parsed.data.pool!=="owned" || parsed.data.mode!=="MANUAL" || parsed.data.leadIds.length!==1 ||
+        parsed.data.reason.trim().length<8 || ["Daily allocation batch","Operational lead assignment"].includes(parsed.data.reason.trim()))
+      return NextResponse.json({message:"Select one student and a new caller, then explain the handoff in at least 8 characters."},{status:400});
+  }
+
   const isSupervisor = auth.actor.role === "SUPERVISOR";
-  const supTeams = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
   const scopeWhere =
     isSupervisor && parsed.data.pool === "unassigned"
-      ? {
-          OR: [
-            { assignedAgentId: null, assignedTeamId: null },
-            ...(supTeams.length > 0 ? [{ assignedTeamId: { in: supTeams } }] : []),
-          ],
-        }
-      : buildLeadScopeWhere(auth.actor);
+      ? reserveOrTeam(auth.actor)
+    : buildLeadScopeWhere(auth.actor);
   const permitted = await prisma.lead.findMany({
     where: { AND: [scopeWhere, { id: { in: parsed.data.leadIds } }] },
     select: { id: true },
@@ -67,9 +70,10 @@ export async function POST(request: Request) {
 
   const result = await assignLeadsTransactionally({
     dryRun: parsed.data.dryRun,
+    priorityHandoff: parsed.data.priorityHandoff,
     pool: parsed.data.pool,
     teamId: parsed.data.teamId,
-    allowedTeamIds: auth.actor.role === "SUPERVISOR" ? [...auth.actor.teamIds, ...auth.actor.ledTeamIds] : undefined,
+    allowedTeamIds: auth.actor.role === "SUPERVISOR" ? (parsed.data.priorityHandoff ? auth.actor.ledTeamIds : [...auth.actor.teamIds, ...auth.actor.ledTeamIds]) : undefined,
     leadIds: permitted.map((l) => l.id),
     targetAgentId: parsed.data.targetAgentId,
     mode: parsed.data.mode,

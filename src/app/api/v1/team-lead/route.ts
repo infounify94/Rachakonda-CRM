@@ -1,3 +1,4 @@
+import {buildLeadScopeWhere} from "@/server/auth/rbac";
 import { admissionProgress, loggedCall } from "@/server/modules/admissions/progress";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";

@@ -151,7 +151,6 @@ export function useManualTiming() {
         </section>
       );
     }
-
     if (strictApp) {
       if (fallbackReason) {
         return (
@@ -230,7 +229,7 @@ export function useManualTiming() {
           </div>
         )}
         <p className="text-[var(--text-secondary)]">
-          Browser mode (self-reported). Use the Rachakonda Android app for automatic ringing-free call timing.
+          Optional. Blank uses the CRM dial request time, or entry time if dialed separately. Use the Rachakonda Android app for automatic ringing-free timing.
         </p>
       </fieldset>
     );

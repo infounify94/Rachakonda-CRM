@@ -13,7 +13,7 @@ type Student = {
   owner?:string; team?:string; confirmedBy:string; enrolledAt:string; calls:number; connected:number;
   lastCaller?:string; lastContact?:string; visited:boolean; approved:number;
 };
-type Result = {total:number; pages:number; items:Student[]};
+type Result = {breakdown:{id?:string;name?:string;role?:string;count:number}[];total:number; pages:number; items:Student[]};
 const date = (value:string) => new Date(value).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"});
 
 export default function AdmissionsPage(){
@@ -42,6 +42,9 @@ export default function AdmissionsPage(){
     return ()=>{active=false;clearTimeout(timer)};
   },[days,q,page,owner,refresh]);
   return <div className="mx-auto max-w-[1500px] space-y-5">
+    <StudentIntake/>
+    {data?.breakdown.length ? <details open className="crm-card p-4"><summary className="cursor-pointer font-semibold">Admissions by caller · {data.total} in selected period</summary>
+    <div className="mt-3 flex flex-wrap gap-3">{data.breakdown.map(c=><div className="rounded-xl border p-3" key={c.id||"none"}>{c.name||"Uncredited"} · {c.role==="SUPERVISOR"?"Team Lead":c.role} <strong>{c.count}</strong></div>)}</div></details>:null}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-bold tracking-tight">Confirmed admissions</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">Open a student to review calls, notes and the admission timeline.</p></div>
@@ -83,4 +86,34 @@ export default function AdmissionsPage(){
     </section>
     <p className="text-xs text-[var(--text-muted)]">IST dates · Calls are self-reported. Ownership reflects current assignments. Approved receipts are shown per student.</p>
   </div>;
+}
+
+function StudentIntake(){
+ const [show,setShow]=useState(false),[q,setQ]=useState(""),[error,setError]=useState(""),[share,setShare]=useState("");
+ const [rows,setRows]=useState<{id:string;studentName:string;leadCode:string;stage:string}[]>([]);
+ useEffect(()=>{apiFetch<{user:{role:string}}>("/api/v1/auth/me").then(x=>setShow(!["MARKETING","AUDITOR"].includes(x.user.role))).catch(()=>{});},[]);
+ useEffect(()=>{
+   let active=true;setRows([]);setShare("");setError("");
+   if(q.trim().length<2)return;
+   const timer=setTimeout(()=>apiFetch<{items:typeof rows}>("/api/v1/leads?pageSize=12&q="+encodeURIComponent(q.trim())).then(x=>{
+    if(active)setRows(x.items.filter(y=>y.stage!=="ADMITTED"));
+   }).catch(()=>{if(active)setError("Search failed")}),250);
+   return ()=>{active=false;clearTimeout(timer)};
+ },[q]);
+ async function start(id:string,invite:boolean){
+   if(!confirm(invite?"Student agreed to receive the form on WhatsApp? This replaces any previous link and marks the student interested.":"Confirm the student now wants admission and mark interested?"))return;
+   setError("");setShare("");
+   try{
+    const result=await apiFetch<{url:string}>("/api/v1/admissions/start",{method:"POST",body:JSON.stringify({id,invite})});
+    if(invite)setShare(result.url);else location.assign("/admissions/new?leadId="+id);
+   }catch(e){setError(e instanceof Error?e.message:"Unable to start admission")}
+ }
+ if(!show)return null;
+ return <section className="crm-card space-y-3 p-4"><h2 className="font-semibold">Start an admission · Returning students</h2>
+ <input aria-label="Find returning student" placeholder="Student name, mobile or lead code" className="w-full rounded-lg border bg-transparent p-3" value={q} onChange={e=>setQ(e.target.value)}/>
+ {rows.map(y=><div className="flex flex-wrap items-center gap-3 border-t py-2" key={y.id}>
+ <span className="mr-auto">{y.studentName} · {y.leadCode}</span><button onClick={()=>start(y.id,false)} className="rounded-lg border p-2">Fill here</button>
+ <button onClick={()=>start(y.id,true)} className="rounded-lg bg-emerald-700 p-2 text-white">Create WhatsApp link</button></div>)}
+ {share&&<a className="block rounded-lg bg-emerald-700 p-3 text-center text-white" href={share} target="_blank" rel="noreferrer">Open WhatsApp and send form · valid 48 hours</a>}
+ {error&&<p role="alert">{error}</p>}</section>
 }

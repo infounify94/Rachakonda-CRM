@@ -17,7 +17,7 @@ export async function GET(request: Request) {
           leadId: { not: null },
           lead: scopeWhere,
         }
-      : undefined,
+      : auth.actor.role==="SUPER_ADMIN" ? undefined : {OR:[{leadId:null},{lead:scopeWhere}]},
     include: {
       actor: { select: { id: true, name: true, email: true, role: true } },
       lead: { select: { id: true, leadCode: true, studentName: true } },

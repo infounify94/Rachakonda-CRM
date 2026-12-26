@@ -1,3 +1,5 @@
+import {canCreateEmployee} from "@/lib/activity";
+import {canDeleteStaff} from "@/lib/staff-policy";
 import { singleMode } from "@/server/auth/single";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -64,10 +66,15 @@ export async function GET(request: Request) {
 
   // Non-admins get only basic active agent directory (for assignment dropdowns & filters)
   const canManage = auth.actor.role === "SUPER_ADMIN" || auth.actor.role === "ADMIN";
-  const canInspectDirectory = canManage || auth.actor.role === "SUPERVISOR";
+  const canInspectDirectory = auth.actor.role==="COUNSELLOR" || canManage || auth.actor.role === "SUPERVISOR";
   const teamScope = auth.actor.role === "SUPERVISOR" ? {teamId: {in: [...auth.actor.teamIds, ...auth.actor.ledTeamIds]}} : undefined;
   const users = await prisma.user.findMany({
-    where: teamScope ? {teamMemberships: {some: teamScope}} : canInspectDirectory ? undefined : auth.actor.role === "TELECALLER" ? {id:auth.actor.id} : {isActive:true},
+    where: {
+      deletedAt:null,
+      ...(auth.actor.role==="COUNSELLOR"?{role:{not:"SUPER_ADMIN"}}:{}),
+      ...(teamScope ? {teamMemberships:{some:teamScope}} : canInspectDirectory ? {} :
+        auth.actor.role==="TELECALLER" ? {id:auth.actor.id} : {isActive:true}),
+    },
     select: {
       id: true,
       name: true,
@@ -207,7 +214,7 @@ export async function POST(request: Request) {
 
   const isSupervisor = auth.actor.role === "SUPERVISOR";
   const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(auth.actor.role);
-  if (!isAdmin && !isSupervisor) {
+  if (!isAdmin && !isSupervisor && auth.actor.role!=="COUNSELLOR") {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "You do not have permission to create staff accounts" },
       { status: 403 },
@@ -223,6 +230,7 @@ export async function POST(request: Request) {
     );
   }
 
+  if(!canCreateEmployee(auth.actor.role,parsed.data.role))return NextResponse.json({message:"Only callers and team leads may be created."},{status:403});
   // Supervisors can ONLY create TELECALLER accounts inside their own led/member team.
   let effectiveTeamId = parsed.data.teamId ?? null;
   let effectiveReportingToId = parsed.data.reportingToId ?? null;
@@ -360,7 +368,7 @@ export async function PATCH(request: Request) {
   }
 
   const targetUser = await prisma.user.findUnique({
-    where: { id: parsed.data.userId },
+    where: { id: parsed.data.userId, deletedAt:null },
     select: { id: true, role: true },
   });
   if (!targetUser) {
@@ -387,7 +395,7 @@ export async function PATCH(request: Request) {
     !await validManager(parsed.data.role??targetUser.role,parsed.data.reportingToId))return invalidManager();
   const updated = await prisma.$transaction(async (tx) => {
     const user = await tx.user.update({
-      where: { id: parsed.data.userId },
+      where: { id: parsed.data.userId, deletedAt:null },
       data: {
         reportingToId:parsed.data.reportingToId!==undefined ? parsed.data.reportingToId :
           parsed.data.role && parsed.data.role!==targetUser.role ? null : undefined,
@@ -438,4 +446,74 @@ export async function PATCH(request: Request) {
   });
 
   return NextResponse.json({ user: updated });
+}
+
+
+const deletion = z.object({userId:z.string().uuid(),confirmEmail:z.string().trim().max(180)});
+
+export async function DELETE(request:Request) {
+  if (singleMode()) return NextResponse.json({error:"DISABLED"},{status:404});
+  const auth=await requireApiAuth(request,{permission:"users:manage"});
+  if ("errorResponse" in auth) return auth.errorResponse;
+  const parsed=deletion.safeParse(await request.json().catch(()=>null));
+  if (!parsed.success) return NextResponse.json({message:"Enter the employee email to confirm."},{status:400});
+  const {userId,confirmEmail}=parsed.data;
+  const fail=(message:string,status=409)=>NextResponse.json({message},{status});
+  try {
+    return await prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const target=await tx.user.findUnique({where:{id:userId,deletedAt:null},
+        select:{id:true,name:true,role:true,email:true,reportingToId:true,_count:{select:{
+          assignedLeads:{where:{isDnc:false,stage:{notIn:["ADMITTED","CLOSED_NOT_CONVERTED"]}}},
+          followUpsAssigned:{where:{status:"PENDING"}},counsellingAssigned:{where:{status:"BOOKED"}},
+          directReports:{where:{deletedAt:null}},ledTeams:true,
+        }}}});
+      if(!target) return fail("Employee no longer exists.",404);
+      if(!canDeleteStaff(auth.actor,target)) return fail("You cannot delete this account.",403);
+      if(target.email.toLowerCase()!==confirmEmail.toLowerCase()) return fail("Confirmation email does not match.",400);
+      const counts=target._count;
+      const transfer=target.role==="TELECALLER" && (counts.assignedLeads+counts.followUpsAssigned+counts.counsellingAssigned)>0;
+      if(counts.directReports || counts.ledTeams || (!transfer && Object.values(counts).some(n=>n>0))) {
+        return fail(`Resolve or transfer work before deleting. Open students ${counts.assignedLeads}, callbacks ${counts.followUpsAssigned}, visits ${counts.counsellingAssigned}, direct reports ${counts.directReports}, teams led ${counts.ledTeams}. Disable now to block login.`);
+      }
+      if(transfer){
+        const teams=await tx.team.findMany({where:{isActive:true,leadUser:{role:"SUPERVISOR",isActive:true,deletedAt:null},
+          members:{some:{userId}}},select:{id:true,leadUserId:true}});
+        const team=teams.length===1?teams[0]:teams.find(t=>t.leadUserId===target.reportingToId);
+        if(!team?.leadUserId)return fail("Set an active Team Lead and team membership before deleting.");
+        const to=team.leadUserId;
+        const open=await tx.lead.findMany({where:{assignedAgentId:userId,OR:[
+          {stage:{notIn:["ADMITTED","CLOSED_NOT_CONVERTED"]}},
+          {followUpTasks:{some:{status:"PENDING"}}},{counsellingBookings:{some:{status:"BOOKED"}}}
+        ]},select:{id:true,assignedTeamId:true}});
+        if(open.some(l=>l.assignedTeamId && !teams.some(t=>t.id===l.assignedTeamId && t.leadUserId===to)))
+          return fail("Multiple team owners detected. Transfer other teams’ students first.");
+        const ids=open.map(l=>l.id);
+        await tx.lead.updateMany({where:{id:{in:ids},assignedAgentId:userId},data:{assignedAgentId:to,assignedAt:new Date()}});
+        await tx.lead.updateMany({where:{id:{in:ids},assignedTeamId:null},data:{assignedTeamId:team.id}});
+        await tx.leadAssignment.createMany({data:ids.map(leadId=>({leadId,fromAgentId:userId,toAgentId:to,assignedById:auth.actor.id,mode:"MANUAL" as const,reason:"Staff deletion handoff"}))});
+        await tx.followUpTask.updateMany({where:{assignedToId:userId,status:"PENDING"},data:{assignedToId:to}});
+        await tx.counsellingBooking.updateMany({where:{counsellorId:userId,status:"BOOKED"},data:{counsellorId:to}});
+        await writeAuditLog({actorId:auth.actor.id,entityType:"User",entityId:userId,action:"PIPELINE_TRANSFERRED",summary:`Transferred ${ids.length} students and open tasks to ${to}`},tx);
+      }
+      const now=new Date();
+      await tx.userSession.updateMany({where:{userId,revokedAt:null},data:{revokedAt:now}});
+      await tx.passwordResetToken.updateMany({where:{userId,usedAt:null},data:{usedAt:now}});
+      await tx.userIdentity.deleteMany({where:{userId}});
+      await tx.teamMember.deleteMany({where:{userId}});
+      await tx.leadRequest.updateMany({where:{agentId:userId,status:"PENDING"},
+        data:{status:"REJECTED",reviewedAt:now,reviewedById:auth.actor.id,reviewNote:"Staff account deleted"}});
+      await tx.user.update({where:{id:userId},data:{
+        deletedAt:now,isActive:false,availabilityStatus:"OFFLINE",passwordHash:null,
+        email:`deleted-${userId}@deleted.invalid`,phoneE164:null,reportingToId:null,
+      }});
+      await writeAuditLog({actorId:auth.actor.id,entityType:"User",entityId:userId,action:"STAFF_ACCOUNT_DELETED",
+        summary:`Deleted staff login for ${target.name} (${target.role}). Activity retained.`},tx);
+      return NextResponse.json({deleted:true});
+    },{isolationLevel:"Serializable"});
+  } catch(error) {
+    if(error instanceof Error && "code" in error && ["P2034","P2010","P2002"].includes(String(error.code)))
+      return fail("Account changed. Refresh the staff directory and try again.");
+    throw error;
+  }
 }

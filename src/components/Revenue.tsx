@@ -31,8 +31,8 @@ export function Revenue({refresh}:{refresh:object}){
         <div key={label} className="rounded-xl bg-[var(--bg-subtle)] p-3"><p className="text-xs">{label}</p><b className="text-xl">{value}</b></div>)}
     </div>
     <p className="mt-3 text-xs text-[var(--text-secondary)]">Only approved receipts count as revenue. {rupees(report.unattributed)} remains unattributed. Average uses credited revenue across all listed callers.</p>
-    <Table title="Revenue and conversions by telecaller" headers={["Caller","Calls made","Unique students","Connected","Follow-ups done","Visits attended","Enrolled","Revenue","Est. incentive"]}
-      rows={report.callers.map(r=>[r.name,r.calls,r.students,r.connected,r.followups,r.visits,r.enrolled,rupees(r.revenue),rupees(r.incentive)])}/>
+    <Table title="Revenue and conversions by telecaller" headers={["Caller","Calls made","Unique students","Connected","Follow-ups done","Visits attended","Enrolled","Revenue"]}
+      rows={report.callers.map(r=>[r.name,r.calls,r.students,r.connected,r.followups,r.visits,r.enrolled,rupees(r.revenue)])}/>
     <Table title="Revenue and conversions by team lead" headers={["Team lead","Callers","Calls","Enrolled","Team revenue"]}
       rows={report.leaders.map(r=>[r.name,r.callers,r.calls,r.enrolled,rupees(r.revenue)])}/>
     <p className="mt-2 text-xs">Calls follow current reporting lines. Conversions use the team recorded at enrolment or credit correction.</p>

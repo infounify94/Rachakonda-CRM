@@ -170,6 +170,8 @@ enum EligibilityStatus {
 }
 
 model User {
+  pendingDials PendingDial[]
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
   reportingToId String? @map("reporting_to_id") @db.Uuid
   reportingTo User? @relation("ReportingLine",fields:[reportingToId],references:[id],onDelete:SetNull)
   directReports User[] @relation("ReportingLine")
@@ -373,6 +375,8 @@ model LeadImportBatch {
 }
 
 model Lead {
+  pendingDials PendingDial[]
+  studentInvite StudentInvite?
   admissionFormSubmittedAt DateTime? @map("admission_form_submitted_at") @db.Timestamptz(3)
   admissionFormSubmittedById String? @map("admission_form_submitted_by_id") @db.Uuid
   admissionFormSubmittedBy User? @relation("FormSubmitter", fields:[admissionFormSubmittedById],references:[id],onDelete:SetNull)
@@ -719,4 +723,28 @@ model EodReport {
   @@index([teamId, reportDate])
   @@index([status, reportDate])
   @@map("eod_reports")
+}
+
+model StudentInvite {
+  @@index([used,expires])
+  lead Lead @relation(fields:[leadId],references:[id],onDelete:Cascade)
+  leadId String @id @db.Uuid
+  digest String @unique
+  ownerId String @db.Uuid
+  expires DateTime
+  used Boolean @default(false)
+  address String?
+  idLastFour String?
+}
+
+model PendingDial {
+  id String @id @default(uuid()) @db.Uuid
+  agentId String @db.Uuid
+  leadId String @db.Uuid
+  target String @db.VarChar(12)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  agent User @relation(fields:[agentId],references:[id])
+  lead Lead @relation(fields:[leadId],references:[id],onDelete:Cascade)
+  @@unique([leadId,agentId])
+  @@index([agentId,createdAt])
 }

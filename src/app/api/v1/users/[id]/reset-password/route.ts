@@ -40,7 +40,7 @@ export async function POST(
 
   const { id: targetUserId } = await context.params;
   const target = await prisma.user.findUnique({
-    where: { id: targetUserId },
+    where: { id: targetUserId,deletedAt:null },
     include: { teamMemberships: { select: { teamId: true } } },
   });
   if (!target) {
@@ -118,7 +118,7 @@ export async function POST(
       where: { userId: target.id, usedAt: null }, data: { usedAt: new Date() },
     });
     await tx.user.update({
-      where: { id: target.id },
+      where: { id: target.id,deletedAt:null },
       data: {
         passwordHash,
         mustChangePassword: true,

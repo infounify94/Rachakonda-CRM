@@ -1,5 +1,5 @@
 "use client";
-import { isAndroidCrm } from "@/lib/android-timing";
+
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -1056,7 +1056,7 @@ function LeadsContent() {
               const callable = !closed && !lead.isDnc && lead.allowCall !== false;
               const dialHref =
                 callable && !lead.phonesMasked && lead.primaryPhoneDisplay
-                  ? `tel:${lead.primaryPhoneDisplay.replace(/[^\d+]/g, "")}`
+                  ? `/dialer?student=${lead.id}&filters=${encodeURIComponent(searchParams.toString())}`
                   : null;
               const place = lead.district || lead.city || "";
               const statusBadge = lead.isDnc ? (
@@ -1120,7 +1120,7 @@ function LeadsContent() {
                         Form
                       </Link>
                     ) : dialHref ? (
-                      <a
+                      <Link
                         href={dialHref}
                         onClick={(e) => {
                           if (isAndroidCrm()) {
@@ -1132,7 +1132,7 @@ function LeadsContent() {
                         className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs active:bg-emerald-700"
                       >
                         <PhoneCall className="h-4 w-4" />
-                      </a>
+                      </Link>
                     ) : null}
                   </div>
                 </div>

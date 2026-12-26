@@ -7,7 +7,7 @@ import { untouched } from "@/server/modules/calls/queue";
 
 const filters = z.object({
   week:z.coerce.number().int().min(0).max(260).default(0),
-  role:z.enum(["TELECALLER","COUNSELLOR"]).optional(),
+  role:z.enum(["TELECALLER","SUPERVISOR","COUNSELLOR"]).optional(),
   team:z.string().uuid().optional(),
   sort:z.enum(["calls","connected","admissions","revenue"]).default("calls"),
   format:z.enum(["csv","json"]).default("json"),
@@ -17,15 +17,15 @@ const percent = (part:number,total:number) => total ? Math.round(part*1000/total
 
 export async function GET(request:Request) {
   const input = filters.safeParse(Object.fromEntries(new URL(request.url).searchParams));
-  const auth = await requireApiAuth(request, {permission:input.success && input.data.format === "csv" ? "leads:export" : "users:manage"});
+  const auth = await requireApiAuth(request, {permission:input.success && input.data.format === "csv" ? "leads:export" : "leads:read_all"});
   if ("errorResponse" in auth) return auth.errorResponse;
-  if (!isAdminRole(auth.actor.role)) return Response.json({message:"Admins only"},{status:403});
+  if (!isAdminRole(auth.actor.role) && auth.actor.role!=="COUNSELLOR") return Response.json({message:"Admins only"},{status:403});
   if (!input.success) return Response.json({message:"Invalid report filters"},{status:400});
   const {week,team,role,sort,format} = input.data;
   const {from,until,days} = istWeek(week);
   const window = {gte:from,lt:until};
   const [people,teams] = await Promise.all([
-    prisma.user.findMany({where:{role:role ?? {in:["TELECALLER","COUNSELLOR"]},
+    prisma.user.findMany({where:{role:role ?? {in:["TELECALLER","SUPERVISOR","COUNSELLOR"]},
       ...(team ? {teamMemberships:{some:{teamId:team}}} : {})},
       select:{id:true,name:true,role:true,dailyCallTarget:true,isActive:true}}),
     prisma.team.findMany({select:{id:true,name:true},orderBy:{name:"asc"}}),
@@ -101,5 +101,5 @@ export async function GET(request:Request) {
       "Content-Type":"text/csv; charset=utf-8","Cache-Control":"no-store","Content-Disposition":`attachment; filename="weekly-${days[0]}.csv"`,
     }});
   }
-  return Response.json({days:byDay,teams,rows:sorted},{headers:{"Cache-Control":"no-store"}});
+  return Response.json({canExport:isAdminRole(auth.actor.role),days:byDay,teams,rows:sorted},{headers:{"Cache-Control":"no-store"}});
 }

@@ -62,7 +62,7 @@ export async function GET(request: Request) {
   };
 
   const reports = await prisma.eodReport.findMany({
-    where: isAdmin
+    where: auth.actor.role==="COUNSELLOR"?{user:{role:{not:"SUPER_ADMIN"}}}:isAdmin
       ? undefined
       : isTl
         ? { OR: [{ userId: auth.actor.id }, { teamId: { in: teamIds } }] }

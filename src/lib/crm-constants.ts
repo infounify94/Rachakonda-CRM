@@ -71,7 +71,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   ADMIN: "Admin Manager",
   SUPERVISOR: "Team Lead",
   TELECALLER: "Telecaller",
-  COUNSELLOR: "Admission Counsellor",
+  COUNSELLOR: "Department Incharge",
   MARKETING: "Marketing User",
   AUDITOR: "Read-only Auditor",
 };

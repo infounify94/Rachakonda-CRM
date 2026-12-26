@@ -1,4 +1,5 @@
 "use client";
+import {DialReview} from "@/components/ui/MobileCall";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -252,6 +253,7 @@ function CallReportsContent() {
 
   return (
     <div className="space-y-5">
+      <DialReview report />
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

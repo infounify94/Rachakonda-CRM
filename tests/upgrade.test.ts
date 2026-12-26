@@ -4,7 +4,7 @@ import {formSchema} from "@/server/modules/admissions/form";
 import {readyForForm} from "@/lib/admission";
 import {pickCredit,canApprove} from "@/server/modules/admissions/credit";
 import {effort} from "@/server/modules/admissions/effort";
-import {byAgent,estimate} from "@/server/modules/admissions/revenue";
+import {byAgent} from "@/server/modules/admissions/revenue";
 
 const caller=(id:string,role="TELECALLER")=>({id,role,teamMemberships:[{teamId:"old"},{teamId:"team"}]});
 describe("absent caller",()=>{
@@ -26,6 +26,9 @@ describe("absent caller",()=>{
   });
 });
 describe("applications and approvals",()=>{
+  it("credits a team lead for their own admissions",()=>{
+    expect(pickCredit([{id:"tl",role:"SUPERVISOR",teamMemberships:[{teamId:"t"}]}],"t")).toEqual({convertedByAgentId:"tl",convertedTeamId:"t"});
+  });
   it("accepts interested students and booked counselling but excludes terminal stages",()=>{
     for(const latestInterest of ["INTERESTED","HIGHLY_INTERESTED","WANTS_COUNSELLING"]){
       expect(readyForForm({stage:"QUALIFIED_INTERESTED",latestInterest})).toBe(true);
@@ -43,6 +46,8 @@ describe("applications and approvals",()=>{
   it("requires TL verification then admin approval",()=>{
     for(const status of ["REJECTED","PENDING_TL","ADMIN_APPROVED"])expect(canApprove(status,"ADMIN")).toBe(false);
     expect(canApprove("TL_VERIFIED","SUPERVISOR")).toBe(false);
+    expect(canApprove("TL_VERIFIED","ADMIN")).toBe(false);
+    expect(canApprove("TL_VERIFIED","AUDITOR")).toBe(true);
     expect(canApprove("TL_VERIFIED","SUPER_ADMIN")).toBe(true);
   });
 });
@@ -63,6 +68,6 @@ describe("credit and effort",()=>{
   it("combines credited revenue across teams without allocating uncredited students",()=>{
     const totals=byAgent([{agent:"a",team:"t",enrolled:1,revenue:2500},{agent:"a",team:"u",enrolled:1,revenue:0},{agent:null,team:null,enrolled:1,revenue:2500}]);
     expect([...totals.values()]).toEqual([{enrolled:2,revenue:2500}]);
-    expect(estimate(2,3,50,500)).toBe(1600);
+
   });
 });

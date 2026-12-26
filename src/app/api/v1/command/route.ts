@@ -101,7 +101,7 @@ export async function GET(request: Request) {
   const hierarchy = teams.map((team) => {
     const callers = team.members
       .map((m) => m.user)
-      .filter((u) => u.isActive && ["TELECALLER", "COUNSELLOR"].includes(u.role));
+      .filter((u) => u.isActive && ["TELECALLER", "SUPERVISOR", "COUNSELLOR"].includes(u.role));
 
     const callerRows = callers.map((c) => {
       const cCalls = callsAll.filter((x) => x.agentId === c.id);

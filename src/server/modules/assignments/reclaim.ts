@@ -1,3 +1,4 @@
+import {priorityLead} from "../leads/priority";
 import type { Prisma } from "@prisma/client";
 import type { AuthenticatedActor } from "@/server/auth/rbac";
 import { untouched } from "@/server/modules/calls/queue";
@@ -6,7 +7,7 @@ import { writeAuditLog } from "../audit";
 
 export function reclaimFilter(id:string, teams?:string[]): Prisma.LeadWhereInput {
   return {
-    ...untouched, assignedAgentId:id,
+    ...untouched, NOT:priorityLead, assignedAgentId:id,
     ...(teams ? {assignedTeamId:{in:teams}} : {}),
     nextFollowUpAt:null, admissionFormSubmittedAt:null,
     callRecords:{none:{connectivityDisposition:{not:null}}},

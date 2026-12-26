@@ -1,8 +1,9 @@
+import {receiptScope} from "@/server/auth/rbac";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { buildLeadScopeWhere, requireApiAuth } from "@/server/auth/rbac";
+import { requireApiAuth } from "@/server/auth/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export async function GET(
     return NextResponse.json({ error: "INVALID_ID", message: "Invalid payment id" }, { status: 400 });
   }
 
-  const scopeWhere = buildLeadScopeWhere(auth.actor);
+  const scopeWhere = receiptScope(auth.actor);
   const payment = await prisma.registrationPayment.findFirst({
     where: { id, lead: scopeWhere },
     select: { receiptStoragePath: true, receiptMimeType: true, receiptFileName: true },

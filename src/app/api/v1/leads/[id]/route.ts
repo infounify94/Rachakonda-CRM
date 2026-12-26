@@ -80,7 +80,7 @@ export async function GET(
       assignedAgent: { select: { id: true, name: true, email: true, role: true } },
       assignedTeam: { select: { id: true, name: true } },
       callRecords: {
-        where: auth.actor.role === "TELECALLER" ? { agentId:auth.actor.id } : undefined,
+        where: auth.actor.role === "TELECALLER" ? { agentId:auth.actor.id } : auth.actor.role==="COUNSELLOR"?{agent:{role:{not:"SUPER_ADMIN"}}}:undefined,
         orderBy: { startedAt: "desc" },
         include: { agent: { select: { id: true, name: true } } },
       },
@@ -92,6 +92,7 @@ export async function GET(
         },
       },
       assignments: {
+        where:auth.actor.role==="COUNSELLOR"?{assignedBy:{role:{not:"SUPER_ADMIN"}}}:undefined,
         orderBy: { createdAt: "desc" },
         include: {
           fromAgent: { select: { id: true, name: true } },
@@ -115,7 +116,7 @@ export async function GET(
       },
       auditLogs: {
         omit: {metadata: !isAdminRole(auth.actor.role), ipAddress: !isAdminRole(auth.actor.role)},
-        where: auth.actor.role === "TELECALLER" ? { actorId:auth.actor.id } : undefined,
+        where: auth.actor.role === "TELECALLER" ? { actorId:auth.actor.id } : auth.actor.role==="COUNSELLOR"?{actor:{role:{not:"SUPER_ADMIN"}}}:undefined,
         orderBy: { createdAt: "desc" },
         take: 40,
         include: { actor: { select: { id: true, name: true } } },
@@ -152,7 +153,14 @@ export async function GET(
     metadata?: Record<string, unknown>;
   };
 
+  // After handoff, share conversation context without exposing raw call metadata or dialed numbers.
+  const prior=auth.actor.role==="TELECALLER"?await prisma.callRecord.findMany({
+    where:{leadId:lead.id,lead:{assignedAgentId:auth.actor.id},agentId:{not:auth.actor.id},provider:"manual",isSandbox:false,connectivityDisposition:{not:null}},
+    select:{id:true,startedAt:true,connectivityDisposition:true,interestDisposition:true,whoSpoke:true,agentNotes:true,connectedDurationSeconds:true,agent:{select:{name:true}}}
+  }):[];
   const timeline: TimelineEntry[] = [
+    ...prior.map(c=>({id:"call-"+c.id,type:"call" as const,timestamp:c.startedAt.toISOString(),actorName:c.agent.name,
+      title:"Previous call · "+c.connectivityDisposition,subtitle:[c.interestDisposition,c.whoSpoke,c.connectedDurationSeconds+"s",c.agentNotes].filter(Boolean).join(" · ")})),
     ...lead.callRecords.map((c) => ({
       id: `call-${c.id}`,
       type: "call" as const,
@@ -173,7 +181,7 @@ export async function GET(
       type: "follow_up" as const,
       timestamp: f.createdAt.toISOString(),
       title: `Follow-up ${f.status} (${f.priority})`,
-      subtitle: `Due: ${f.dueAt.toISOString()} • ${f.reason}`,
+      subtitle: `Due: ${f.dueAt.toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST • ${f.reason}`,
       actorName: f.createdBy.name,
     })),
     ...lead.assignments.map((a) => ({
@@ -224,7 +232,7 @@ export async function GET(
       approved:lead.registrationPayments.reduce((sum,p)=>sum+p.amountInr,0),
       admissionId:lead.admissions[0]?.id,credited:lead.admissions[0]?.convertedByAgent?.name,
       sourceFile:lead.importBatch?.fileName,
-      canConfirm:["SUPER_ADMIN","ADMIN"].includes(auth.actor.role),
+      canConfirm:auth.actor.role==="SUPER_ADMIN" && lead.coachingType==="FREE",
       scoreBreakdown: scoreInfo.breakdown,
     },
     timeline,

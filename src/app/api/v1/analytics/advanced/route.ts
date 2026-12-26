@@ -44,6 +44,7 @@ export async function GET(request: Request) {
   };
 
   const callWhere: Prisma.CallRecordWhereInput = {
+    ...(auth.actor.role==="COUNSELLOR"?{agent:{role:{not:"SUPER_ADMIN"}}}:{}),
     startedAt: { gte: rangeStart },
     lead: leadWhere,
     ...(includeSandbox ? {} : loggedCall),
@@ -133,7 +134,7 @@ export async function GET(request: Request) {
     prisma.user.findMany({
       where: {
         isActive: true,
-        role: { in: ["TELECALLER", "COUNSELLOR"] },
+        role: { in: ["TELECALLER","SUPERVISOR", "COUNSELLOR"] },
         ...(auth.actor.role === "TELECALLER" ? { id: auth.actor.id } : {}),
       },
       select: {

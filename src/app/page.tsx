@@ -21,5 +21,5 @@ export default async function HomePage() {
   if (actor.role === "SUPER_ADMIN" || actor.role === "ADMIN") {
     redirect(singleMode() || process.env.CRM_AUTH_MODE === "staff" ? "/crm" : "/command");
   }
-  redirect("/overview");
+  redirect(actor.role==="AUDITOR"?"/admissions":actor.role==="COUNSELLOR"?"/reports":"/overview");
 }

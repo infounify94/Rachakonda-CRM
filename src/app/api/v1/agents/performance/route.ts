@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 
   const userFilters: Prisma.UserWhereInput[] = [
     { isActive: true },
-    { role: { in: ["TELECALLER", "COUNSELLOR"] } },
+    { role: { in: ["TELECALLER", "SUPERVISOR", "COUNSELLOR"] } },
   ];
   if (auth.actor.role === "TELECALLER") {
     userFilters.push({ id: auth.actor.id });

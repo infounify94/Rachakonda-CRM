@@ -62,6 +62,7 @@ interface LeadRequestRow {
 }
 
 export default function AssignmentsPage() {
+  const [handoff,setHandoff] = useState(false);
   const [pool,setPool] = useState("unassigned");
   const [page,setPage] = useState(1);
   const [pages,setPages] = useState(1);
@@ -121,7 +122,7 @@ export default function AssignmentsPage() {
       setLeads(leadsRes.items.filter((l) => !l.isDnc));
       setAgents(
         usersRes.users.filter(
-          (u) => (u.role === "TELECALLER" || u.role === "COUNSELLOR"),
+          (u) => (u.role === "TELECALLER" || u.role === "SUPERVISOR" || u.role === "COUNSELLOR"),
         ),
       );
       setRequests(reqRes.requests);
@@ -152,6 +153,8 @@ export default function AssignmentsPage() {
 
   const executeAssign = async (dryRun: boolean) => {
     if (selectedIds.length === 0) return;
+    const priorityHandoff=handoff && (actorRole==="SUPER_ADMIN" || actorRole==="SUPERVISOR") && pool==="owned" && mode==="MANUAL";
+    if(priorityHandoff && !dryRun && !window.confirm("Transfer this student and pending callbacks to the selected caller? The previous caller will lose access. Historical credit stays unchanged.")) return;
     if (mode === "MANUAL" && !targetAgentId) {
       setError("Choose a telecaller to assign the selected students to.");
       return;
@@ -167,6 +170,7 @@ export default function AssignmentsPage() {
         method: "POST",
         body: JSON.stringify({
           dryRun,
+          priorityHandoff,
           teamId: teamId || undefined,
           pool,
           leadIds: selectedIds,
@@ -198,6 +202,7 @@ export default function AssignmentsPage() {
       );
       setPreview(null);
       setSelectedIds([]);
+      setHandoff(false);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to assign leads");
@@ -588,6 +593,10 @@ export default function AssignmentsPage() {
         )}
 
         <div className="min-w-[200px] flex-1">
+          {(actorRole==="SUPER_ADMIN" || actorRole==="SUPERVISOR") && pool==="owned" && mode==="MANUAL" && <label className="mb-2 flex items-center gap-2 text-xs font-semibold">
+            <input type="checkbox" checked={handoff} onChange={e=>{setHandoff(e.target.checked);setReason("");}}/>
+            Transfer one protected student with callbacks
+          </label>}
           <label className="mb-1 block text-xs font-medium text-slate-700">Audit Reason</label>
           <input
             required

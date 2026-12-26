@@ -12,6 +12,7 @@ import { EmptyState, ErrorNotice, LoadingRows } from "@/components/ui/StateNotic
 interface PaymentItem {
   id: string;
   amountInr: number;
+  studentDetails?:{address:string;idLastFour?:string};
   paymentMethod: string;
   utrReference: string | null;
   receiptFileName: string | null;
@@ -33,6 +34,7 @@ interface PaymentItem {
 }
 
 interface PaymentsResponse {
+  pages:number;
   totals: {
     pendingTlCount: number;
     tlVerifiedCount: number;
@@ -57,6 +59,7 @@ export default function PaymentsPage() {
   const [data, setData] = useState<PaymentsResponse | null>(null);
   const [leads, setLeads] = useState<LeadChoice[]>([]);
   const [actorRole, setActorRole] = useState("TELECALLER");
+  const [page,setPage]=useState(1);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +78,7 @@ export default function PaymentsPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = statusFilter ? `?status=${statusFilter}` : "";
+      const qs = `?page=${page}&status=${statusFilter}`;
       const [payRes, leadsRes, meRes] = await Promise.all([
         apiFetch<PaymentsResponse>(`/api/v1/payments${qs}`),
         apiFetch<{ items: LeadChoice[] }>("/api/v1/leads?pageSize=60"),
@@ -97,7 +100,7 @@ export default function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, leadId]);
+  }, [page,statusFilter, leadId]);
 
   useEffect(() => {
     load();
@@ -134,6 +137,7 @@ export default function PaymentsPage() {
   };
 
   const handleReview = async (id: string, action: "TL_VERIFY" | "ADMIN_APPROVE" | "REJECT") => {
+    if(action==="ADMIN_APPROVE"&&!confirm("Have you matched INR 2,500 to the bank or cash ledger? Approval enrolls this student and issues a receipt."))return;
     setBusyId(id);
     try {
       await apiFetch(`/api/v1/payments/${id}`, {
@@ -143,7 +147,7 @@ export default function PaymentsPage() {
       showToast({
         title:
           action === "TL_VERIFY"
-            ? "Pre-checked & sent to Admin Manager"
+            ? "Pre-checked & sent for final review"
             : action === "ADMIN_APPROVE"
               ? "Approved & admission recorded"
               : "Receipt rejected",
@@ -160,8 +164,8 @@ export default function PaymentsPage() {
     }
   };
 
-  const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
-  const isTl = actorRole === "SUPERVISOR" || isAdmin;
+  const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "AUDITOR";
+  const isTl = actorRole === "SUPERVISOR" || actorRole==="ADMIN" || actorRole==="SUPER_ADMIN";
 
   return (
     <div className="space-y-5">
@@ -174,7 +178,7 @@ export default function PaymentsPage() {
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Two-step approval: Telecaller uploads screenshot → Team Lead pre-checks → Admin Manager approves admission.
+            Two-step approval: Telecaller uploads screenshot → Team Lead pre-checks → Auditor or Super Admin approves admission.
           </p>
         </div>
 
@@ -196,11 +200,11 @@ export default function PaymentsPage() {
             <div className="mt-1 text-2xl font-bold tabular-nums">{data.totals.pendingTlCount}</div>
           </div>
           <div className="crm-card border-l-4 border-l-blue-600 p-4">
-            <div className="text-[11px] text-slate-500">Awaiting Admin Approval</div>
+            <div className="text-[11px] text-slate-500">Awaiting final approval Approval</div>
             <div className="mt-1 text-2xl font-bold tabular-nums">{data.totals.tlVerifiedCount}</div>
           </div>
           <div className="crm-card border-l-4 border-l-emerald-600 p-4">
-            <div className="text-[11px] text-slate-500">Admin Approved Total</div>
+            <div className="text-[11px] text-slate-500">Approved total</div>
             <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
               ₹{data.totals.approvedAmountInr.toLocaleString("en-IN")}
             </div>
@@ -241,7 +245,7 @@ export default function PaymentsPage() {
               required
               min={100}
               value={amountInr}
-              readOnly={isApplication}
+              readOnly
               onChange={(e) => setAmountInr(e.target.value)}
               placeholder="Amount ₹"
               className="h-10 rounded-xl border border-slate-300 px-3 text-xs font-semibold tabular-nums lg:col-span-2 dark:border-slate-700"
@@ -288,19 +292,20 @@ export default function PaymentsPage() {
         </form>
       )}
 
+      {data && (page>1||data.pages>1)&&<div className="flex gap-4"><button disabled={page===1} onClick={()=>setPage(page-1)}>Previous</button>{page} / {data.pages}<button disabled={page>=data.pages} onClick={()=>setPage(page+1)}>Next</button></div>}
       {/* Filter Bar */}
       <div className="flex flex-wrap gap-2">
         {[
           { key: "", label: "All Receipts" },
           { key: "PENDING_TL", label: "Pending TL Check" },
-          { key: "TL_VERIFIED", label: "Awaiting Admin" },
+          { key: "TL_VERIFIED", label: "Awaiting final approval" },
           { key: "ADMIN_APPROVED", label: "Approved" },
           { key: "REJECTED", label: "Rejected" },
         ].map((f) => (
           <button
             key={f.key}
             type="button"
-            onClick={() => setStatusFilter(f.key)}
+            onClick={() => {setPage(1);setStatusFilter(f.key)}}
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
               statusFilter === f.key
                 ? "bg-slate-900 text-white dark:bg-blue-600"
@@ -321,7 +326,7 @@ export default function PaymentsPage() {
           <div className="p-6">
             <EmptyState
               title="No fee receipts recorded yet"
-              description="Upload a ₹2,500 UPI screenshot or cash receipt above to start the TL → Admin verification workflow."
+              description="Upload a ₹2,500 UPI screenshot or cash receipt above to start the TL → Auditor / Super Admin verification workflow."
             />
           </div>
         ) : (
@@ -359,6 +364,7 @@ export default function PaymentsPage() {
                         </div>
                         <div className="mono-code text-[11px] text-slate-500">
                           UTR: {p.utrReference ?? "—"}
+                          {p.studentDetails&&<details className="max-w-52 whitespace-normal"><summary>Application address</summary>{p.studentDetails.address} {p.studentDetails.idLastFour&&" · ID ending "+p.studentDetails.idLastFour}</details>}
                         </div>
                       </td>
                       <td data-label="Uploaded by" className="px-3 py-3">
@@ -373,7 +379,7 @@ export default function PaymentsPage() {
                           <div className="mt-1 text-[10px] text-slate-500">TL: {p.tlReviewedBy.name}</div>
                         )}
                         {p.adminReviewedBy && (
-                          <div className="text-[10px] text-emerald-600">Admin: {p.adminReviewedBy.name}</div>
+                          <div className="text-[10px] text-emerald-600">{p.status==="REJECTED"?"Rejected":"Approved"} by {p.adminReviewedBy.name}</div>
                         )}
                       </td>
                       <td data-label="Receipt" className="px-3 py-3">
@@ -412,7 +418,7 @@ export default function PaymentsPage() {
                               <CheckCircle2 className="h-3 w-3" /> Approve
                             </button>
                           )}
-                          {isTl && p.status !== "ADMIN_APPROVED" && p.status !== "REJECTED" && (
+                          {(isTl || isAdmin) && p.status !== "ADMIN_APPROVED" && p.status !== "REJECTED" && (
                             <button
                               type="button"
                               disabled={busyId === p.id}

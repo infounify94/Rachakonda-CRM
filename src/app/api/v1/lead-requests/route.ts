@@ -53,7 +53,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (auth.actor.role !== "TELECALLER") {
+  if (!["TELECALLER","SUPERVISOR"].includes(auth.actor.role)) {
     return NextResponse.json({error:"FORBIDDEN",message:"Only telecallers can request a batch."},{status:403});
   }
 

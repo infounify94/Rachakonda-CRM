@@ -1,4 +1,5 @@
-import {credits,byAgent} from "@/server/modules/admissions/revenue";
+import {buildLeadScopeWhere} from "@/server/auth/rbac";
+
 import { loggedCall } from "@/server/modules/admissions/progress";
 import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
@@ -9,7 +10,7 @@ import { formatIstDateInput, startOfIstDay } from "@/lib/date-ist";
 
 export const dynamic = "force-dynamic";
 
-type ExportType = "leads" | "calls" | "payments" | "visits" | "attendance" | "incentives";
+type ExportType = "leads" | "calls" | "payments" | "visits" | "attendance";
 
 function escapeCsvCell(val: unknown): string {
   const s = val === null || val === undefined ? "" : String(val);
@@ -27,10 +28,12 @@ export async function GET(request: Request) {
   const todayStr = formatIstDateInput();
 
   let columns: string[] = [];
+  const scope=buildLeadScopeWhere(auth.actor);
   let rows: (string | number | null)[][] = [];
 
   if (type === "leads") {
     const items = await prisma.lead.findMany({
+      where:scope,
       include: {
         course: { select: { code: true } },
         assignedAgent: { select: { name: true } },
@@ -112,7 +115,7 @@ export async function GET(request: Request) {
         : undefined;
 
     const items = await prisma.callRecord.findMany({
-      where: { ...loggedCall, ...(dateFilter ? { startedAt: dateFilter } : {}) },
+      where: { ...loggedCall, lead: scope, ...(dateFilter ? { startedAt: dateFilter } : {}) },
       include: {
         lead: { select: { leadCode: true, studentName: true, primaryPhoneE164: true } },
         agent: { select: { name: true, role: true } },
@@ -180,6 +183,7 @@ export async function GET(request: Request) {
     });
   } else if (type === "payments") {
     const items = await prisma.registrationPayment.findMany({
+      where:{lead:scope},
       include: {
         lead: { select: { leadCode: true, studentName: true, applicationNo: true } },
         uploadedBy: { select: { name: true } },
@@ -217,6 +221,7 @@ export async function GET(request: Request) {
     ]);
   } else if (type === "visits") {
     const items = await prisma.counsellingBooking.findMany({
+      where:{lead:scope},
       include: {
         lead: { select: { leadCode: true, studentName: true, course: { select: { code: true } } } },
         bookedBy: { select: { name: true } },
@@ -237,9 +242,9 @@ export async function GET(request: Request) {
       v.notes ?? "",
     ]);
   } else {
-    // attendance or incentives
+    if(type!=="attendance")return NextResponse.json({message:"Unknown report"},{status:400});
     const todayStart = startOfIstDay();
-    const [users, callsToday, presenceToday, visitsAttended, approvedPayments] = await Promise.all([
+    const [users, callsToday, presenceToday] = await Promise.all([
       prisma.user.findMany({
         where: { role: { in: ["TELECALLER", "SUPERVISOR", "COUNSELLOR"] }, isActive: true },
         select: {
@@ -250,8 +255,6 @@ export async function GET(request: Request) {
           lastLoginAt: true,
           availabilityStatus: true,
           dailyCallTarget: true,
-          incentivePerVisitInr: true,
-          incentivePerAdmissionInr: true,
         },
         orderBy: { name: "asc" },
       }),
@@ -264,19 +267,11 @@ export async function GET(request: Request) {
         where: { startedAt: { gte: todayStart } },
         select: { userId: true, status: true, durationSeconds: true },
       }),
-      prisma.counsellingBooking.groupBy({
-        by: ["bookedById"],
-        where: { status: "ATTENDED" },
-        _count: { id: true },
-      }),
-      credits(),
     ]);
 
     const callMap = new Map(callsToday.map((c) => [c.agentId, c._count.id]));
-    const visitMap = new Map(visitsAttended.map((v) => [v.bookedById, v._count.id]));
-    const credited=byAgent(approvedPayments);
 
-    if (type === "attendance") {
+    {
       columns = ["Date", "Staff Name", "Email", "Role", "Status", "Last Login", "Calls Today", "Target", "Online (min)", "Break (min)"];
       rows = users.map((u) => {
         const logs = presenceToday.filter((p) => p.userId === u.id);
@@ -293,31 +288,6 @@ export async function GET(request: Request) {
           u.dailyCallTarget,
           onlineMin,
           breakMin,
-        ];
-      });
-    } else {
-      columns = [
-        "Staff Name",
-        "Role",
-        "Attended Visits",
-        "Rate/Visit (INR)",
-        "Credited enrolments",
-        "Rate/Reg (INR)",
-        "Approved Fees (INR)",
-        "Est. Incentive (INR)",
-      ];
-      rows = users.map((u) => {
-        const visits = visitMap.get(u.id) ?? 0;
-        const regs = credited.get(u.id)?.enrolled ?? 0;
-        return [
-          u.name,
-          u.role,
-          visits,
-          u.incentivePerVisitInr,
-          regs,
-          u.incentivePerAdmissionInr,
-          credited.get(u.id)?.revenue ?? 0,
-          visits * u.incentivePerVisitInr + regs * u.incentivePerAdmissionInr,
         ];
       });
     }

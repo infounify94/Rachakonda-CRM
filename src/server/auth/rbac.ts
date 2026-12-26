@@ -1,3 +1,4 @@
+import {priorityLead} from "@/server/modules/leads/priority";
 import { adminCookie, singleMode, trustedWrite, verifyAdmin } from "./single";
 import type { Prisma, UserRole } from "@prisma/client";
 import { cookies } from "next/headers";
@@ -90,20 +91,31 @@ export function isAdminRole(role: UserRole): boolean {
  * Builds the Prisma `where` clause enforcing server-side data isolation for leads.
  */
 export function buildLeadScopeWhere(actor: AuthenticatedActor): Prisma.LeadWhereInput {
-  if (hasPermission(actor.role, "leads:read_all")) {
-    return {};
+  if(isAdminRole(actor.role)) return {};
+  if(actor.role==="COUNSELLOR")return {OR:[{assignedAgentId:null},{assignedAgent:{role:{not:"SUPER_ADMIN"}}}]};
+  if(actor.role==="TELECALLER") return {assignedAgentId:actor.id};
+  if(actor.role==="SUPERVISOR") {
+    return {AND:[{OR:[
+      {assignedAgentId:actor.id},
+      {assignedTeamId:{in:actor.ledTeamIds}},
+      {assignedTeamId:null,assignedAgent:{OR:[
+        {reportingToId:actor.id},
+        {reportingToId:null,teamMemberships:{some:{teamId:{in:actor.ledTeamIds}}}},
+      ]}},
+      {assignedTeamId:{in:actor.teamIds},NOT:priorityLead},
+    ]}]};
   }
-  if (hasPermission(actor.role, "leads:read_team")) {
-    const teamPool = Array.from(new Set([...actor.teamIds, ...actor.ledTeamIds]));
-    return {
-      OR: [
-        { assignedAgentId: actor.id },
-        ...(teamPool.length > 0 ? [{ assignedTeamId: { in: teamPool } }] : []),
-      ],
-    };
-  }
-  // TELECALLER sees only leads currently assigned to them
-  return { assignedAgentId: actor.id };
+  if(hasPermission(actor.role,"leads:read_all")) return {NOT:priorityLead};
+  return {assignedAgentId:actor.id};
+}
+
+export function reserveOrTeam(actor: AuthenticatedActor):Prisma.LeadWhereInput {
+  return {OR:[buildLeadScopeWhere(actor),{assignedAgentId:null,assignedTeamId:null,NOT:priorityLead}]};
+}
+
+// Admin Managers still need the separate receipt workflow. It returns no dialable contact.
+export function receiptScope(actor:AuthenticatedActor):Prisma.LeadWhereInput {
+  return actor.role==="AUDITOR" ? {} : buildLeadScopeWhere(actor);
 }
 
 /**

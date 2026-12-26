@@ -113,7 +113,7 @@ function UrgentLeadsContent() {
     load();
   }, [load]);
 
-  const canCoach = ["SUPER_ADMIN", "ADMIN", "SUPERVISOR"].includes(actorRole);
+  const canCoach = ["SUPER_ADMIN", "ADMIN", "SUPERVISOR","COUNSELLOR"].includes(actorRole);
 
   const submitCoachingNote = async (e: React.FormEvent) => {
     e.preventDefault();

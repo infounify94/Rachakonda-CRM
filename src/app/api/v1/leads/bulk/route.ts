@@ -1,3 +1,4 @@
+import {reserveOrTeam} from "@/server/auth/rbac";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -69,18 +70,11 @@ export async function POST(request: Request) {
   }
 
   const isSupervisor = auth.actor.role === "SUPERVISOR";
-  const supTeams = Array.from(new Set([...auth.actor.teamIds, ...auth.actor.ledTeamIds]));
   const canTouchSharedPool =
     isSupervisor && (parsed.data.action === "FLAG_DELETE" || parsed.data.action === "UNFLAG_DELETE");
 
   const scopeWhere: Prisma.LeadWhereInput = canTouchSharedPool
-    ? {
-        OR: [
-          { assignedAgentId: null, assignedTeamId: null },
-          ...(supTeams.length > 0 ? [{ assignedTeamId: { in: supTeams } }] : []),
-          { assignedAgentId: auth.actor.id },
-        ],
-      }
+    ? reserveOrTeam(auth.actor)
     : buildLeadScopeWhere(auth.actor);
 
   const matchingLeads = await prisma.lead.findMany({

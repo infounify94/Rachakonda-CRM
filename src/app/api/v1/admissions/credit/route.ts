@@ -14,7 +14,7 @@ export async function PATCH(request:Request){
   return prisma.$transaction(async tx=>{
     await tx.$queryRaw`SELECT id FROM admission_records WHERE id=${id}::uuid FOR UPDATE`;
     const before=await tx.admissionRecord.findUnique({where:{id},include:{lead:{select:{assignedTeamId:true}}}});
-    const agent=await tx.user.findFirst({where:{id:convertedByAgentId,role:"TELECALLER"},select:callerSelect});
+    const agent=await tx.user.findFirst({where:{id:convertedByAgentId,role:{in:["TELECALLER","SUPERVISOR"]}},select:callerSelect});
     if(!before||!agent)return Response.json({message:"Admission or caller unavailable."},{status:404});
     const credit=pickCredit([agent],before.lead.assignedTeamId);
     await tx.admissionRecord.update({where:{id},data:{...credit,creditOverridden:true}});

@@ -78,7 +78,6 @@ interface WorkspaceResponse {
     receipts: number;
     enrolled: number;
     revenue: number;
-    incentive: number;
   };
   pipelineCounts?: {
     remaining: number;
@@ -577,14 +576,14 @@ export default function WorkspacePage() {
             key={id}
             type="button"
             onClick={() => setTab(id)}
-            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+            className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-semibold transition sm:px-2 ${
               tab === id
                 ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
-            <Icon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{label}</span>
+            <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
+            <span className="min-w-0 whitespace-normal break-words">{label}</span>
           </button>
         ))}
       </div>
@@ -619,11 +618,9 @@ export default function WorkspacePage() {
             ]}
           />
 
-          {/* Compact Recent Incentive & EOD Bar */}
           <div className="crm-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
             <span className="text-slate-600 dark:text-slate-300">
-              Revenue: <strong className="text-slate-900 dark:text-white">₹{m.revenue.toLocaleString("en-IN")}</strong> · Est. Incentive:{" "}
-              <strong className="text-emerald-700 dark:text-emerald-400">₹{m.incentive.toLocaleString("en-IN")}</strong>
+              Revenue: <strong className="text-slate-900 dark:text-white">₹{m.revenue.toLocaleString("en-IN")}</strong>
             </span>
             <Link href="/eod" className="font-semibold text-blue-600 hover:underline dark:text-blue-400">
               My EOD Summary →

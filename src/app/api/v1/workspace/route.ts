@@ -1,5 +1,5 @@
 import {readyWhere} from "@/server/modules/admissions/form";
-import {estimate} from "@/server/modules/admissions/revenue";
+
 import { untouched } from "@/server/modules/calls/queue";
 import { admissionProgress, loggedCall } from "@/server/modules/admissions/progress";
 import { startOfIstDay } from "@/lib/date-ist";
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 
   const startOfToday = startOfIstDay();
 
-  const isTelecaller = auth.actor.role === "TELECALLER";
+  const isTelecaller = ["TELECALLER","SUPERVISOR"].includes(auth.actor.role);
   const leadWhere = isTelecaller
     ? { assignedAgentId: auth.actor.id, isDnc: false }
     : { ...buildLeadScopeWhere(auth.actor), isDnc: false };
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
         name: true,
         role: true,
         maxActiveLeads: true,
-        dailyCallTarget: true, incentivePerVisitInr:true,incentivePerAdmissionInr:true,
+        dailyCallTarget: true,
         availabilityStatus: true,
         availabilityUpdatedAt: true,
       },
@@ -87,8 +87,7 @@ export async function GET(request: Request) {
     }),
     prisma.lead.findMany({
       where: {
-        ...leadWhere,
-        ...queueFilter(),
+        AND:[leadWhere,queueFilter()],
       },
       include: {
         course: { select: { code: true, name: true } },
@@ -281,7 +280,7 @@ export async function GET(request: Request) {
       monthly: summarizeWindow(monthStart),
     },
     mobile:{ready,overdue,visits,receipts,enrolled,revenue:approved._sum.amountInr??0,
-      incentive:estimate(attended,enrolled,user?.incentivePerVisitInr??0,user?.incentivePerAdmissionInr??0)},
+      },
     pipelineCounts:{
       remaining: untouchedCount,
       contacted: completedOrClosedCount,

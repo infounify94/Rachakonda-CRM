@@ -1,3 +1,4 @@
+import {receiptScope} from "@/server/auth/rbac";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -19,8 +20,9 @@ export async function GET(request: Request) {
   if ("errorResponse" in auth) return auth.errorResponse;
 
   const url = new URL(request.url);
+  const page=Math.min(100000,Math.max(1,parseInt(url.searchParams.get("page")||"1")||1));
   const statusParam = url.searchParams.get("status") as PaymentStatus | null;
-  const scopeWhere = buildLeadScopeWhere(auth.actor);
+  const scopeWhere = receiptScope(auth.actor);
 
   const where: Prisma.RegistrationPaymentWhereInput = {
     lead: scopeWhere,
@@ -46,26 +48,22 @@ export async function GET(request: Request) {
       adminReviewedBy: { select: { id: true, name: true } },
     },
     orderBy: { createdAt: "desc" },
-    take: 100,
+    skip:(page-1)*50,take:50,
   });
-
-  const totals = {
-    pendingTlCount: payments.filter((p) => p.status === "PENDING_TL").length,
-    tlVerifiedCount: payments.filter((p) => p.status === "TL_VERIFIED").length,
-    adminApprovedCount: payments.filter((p) => p.status === "ADMIN_APPROVED").length,
-    rejectedCount: payments.filter((p) => p.status === "REJECTED").length,
-    approvedAmountInr: payments
-      .filter((p) => p.status === "ADMIN_APPROVED")
-      .reduce((s, p) => s + p.amountInr, 0),
-    pendingAmountInr: payments
-      .filter((p) => p.status === "PENDING_TL" || p.status === "TL_VERIFIED")
-      .reduce((s, p) => s + p.amountInr, 0),
-  };
-
+  const studentDetails=["AUDITOR","SUPER_ADMIN","ADMIN"].includes(auth.actor.role)?await prisma.studentInvite.findMany({
+    where:{leadId:{in:payments.map(p=>p.leadId)},used:true},select:{leadId:true,address:true,idLastFour:true}
+  }):[];
+  const stats=await prisma.registrationPayment.groupBy({by:["status"],where:{lead:scopeWhere},_count:{_all:true},_sum:{amountInr:true}});
+  const count=(status:string)=>stats.find(s=>s.status===status)?._count._all??0;
+  const amount=(status:string)=>stats.find(s=>s.status===status)?._sum.amountInr??0;
+  const totals={pendingTlCount:count("PENDING_TL"),tlVerifiedCount:count("TL_VERIFIED"),adminApprovedCount:count("ADMIN_APPROVED"),
+    rejectedCount:count("REJECTED"),approvedAmountInr:amount("ADMIN_APPROVED"),pendingAmountInr:amount("PENDING_TL")+amount("TL_VERIFIED")};
   return NextResponse.json({
+    pages:Math.ceil((statusParam?count(statusParam):stats.reduce((a,b)=>a+b._count._all,0))/50),
     totals,
     items: payments.map((p) => ({
       ...p,
+      lead:p.lead,studentDetails:studentDetails.find(d=>d.leadId===p.leadId),
       hasReceiptFile: Boolean(p.receiptStoragePath),
       receiptStoragePath: undefined,
     })),
@@ -101,7 +99,8 @@ export async function POST(request: Request) {
   if(await prisma.registrationPayment.findFirst({where:{leadId,status:{not:"REJECTED"}}}))
     return NextResponse.json({message:"A registration receipt already exists or is awaiting review."},{status:409});
   const rawAmount = Number(formData.get("amountInr") ?? 2500);
-  const amountInr = Number.isFinite(rawAmount) && rawAmount >= 100 && rawAmount <= 500000 ? Math.round(rawAmount) : 2500;
+  if(rawAmount!==2500)return NextResponse.json({message:"Registration requires INR 2,500."},{status:400});
+  const amountInr=2500;
   const paymentMethod = String(formData.get("paymentMethod") ?? "UPI").slice(0, 40).toUpperCase();
   const utrReference = String(formData.get("utrReference") ?? "").trim().slice(0, 120) || null;
   const file = formData.get("receipt");

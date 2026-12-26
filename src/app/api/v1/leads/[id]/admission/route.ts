@@ -22,7 +22,7 @@ export async function POST(
   const auth = await requireApiAuth(request, { permission: "followups:manage" });
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  if(!["ADMIN","SUPER_ADMIN"].includes(auth.actor.role))return NextResponse.json({message:"Admin confirmation required"},{status:403});
+  if(auth.actor.role!=="SUPER_ADMIN")return NextResponse.json({message:"Admin confirmation required"},{status:403});
   const { id: leadId } = await context.params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId)) {
     return NextResponse.json({ error: "INVALID_ID", message: "Invalid lead identifier" }, { status: 400 });
@@ -65,7 +65,7 @@ export async function POST(
   const admission = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM leads WHERE id=${leadId}::uuid FOR UPDATE`;
     const lead=await tx.lead.findUniqueOrThrow({where:{id:leadId}});
-    if(lead.isDnc || lead.stage==="ADMITTED" || await tx.admissionRecord.findFirst({where:{leadId}}))return null;
+    if(lead.coachingType!=="FREE" || await tx.registrationPayment.count({where:{leadId}}) || lead.isDnc || lead.stage==="ADMITTED" || await tx.admissionRecord.findFirst({where:{leadId}}))return null;
     const credit=await conversionCredit(tx,leadId);
     const year = new Date().getFullYear();
     const studentIdCode = `RKS-${year}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;

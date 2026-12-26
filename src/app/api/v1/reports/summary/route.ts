@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  const allowed = isAdminRole(auth.actor.role) || auth.actor.role === "SUPERVISOR" || auth.actor.role === "AUDITOR";
+  const allowed = isAdminRole(auth.actor.role) || auth.actor.role === "SUPERVISOR" || auth.actor.role==="COUNSELLOR" || auth.actor.role === "AUDITOR";
   if (!allowed) {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "Reports are restricted to Team Leads and Management" },
@@ -49,8 +49,6 @@ export async function GET(request: Request) {
           lastLoginAt: true,
           availabilityStatus: true,
           dailyCallTarget: true,
-          incentivePerVisitInr: true,
-          incentivePerAdmissionInr: true,
           teamMemberships: { select: { team: { select: { name: true } } }, take: 1 },
         },
         orderBy: { name: "asc" },
@@ -104,7 +102,7 @@ export async function GET(request: Request) {
     courseMap.set(course, cRow);
   }
 
-  // Per-staff attendance & incentives
+  // Per-staff attendance
   const visitMap = new Map(visitsAttended.map((v) => [v.bookedById, v._count.id]));
   const credited=byAgent(approvedPayments);
 
@@ -127,8 +125,6 @@ export async function GET(request: Request) {
     const visits = visitMap.get(u.id) ?? 0;
     const approvedRegs = credited.get(u.id)?.enrolled ?? 0;
     const approvedFeeTotalInr = credited.get(u.id)?.revenue ?? 0;
-    const estimatedIncentiveInr =
-      visits * u.incentivePerVisitInr + approvedRegs * u.incentivePerAdmissionInr;
 
     return {
       id: u.id,
@@ -145,14 +141,12 @@ export async function GET(request: Request) {
       attendedVisits: visits,
       approvedRegs,
       approvedFeeTotalInr,
-      incentivePerVisitInr: u.incentivePerVisitInr,
-      incentivePerAdmissionInr: u.incentivePerAdmissionInr,
-      estimatedIncentiveInr,
     };
   });
 
   return NextResponse.json({
     reportDate,
+    canViewRevenue: isAdminRole(auth.actor.role)||auth.actor.role==="COUNSELLOR",
     canExport: hasPermission(auth.actor.role, "leads:export"),
     totalLeads: leads.length,
     totalAdmissions: admissions,

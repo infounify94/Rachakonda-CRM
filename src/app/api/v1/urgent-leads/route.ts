@@ -1,8 +1,8 @@
+import {priorityLead} from "@/server/modules/leads/priority";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { URGENT_INTERESTS } from "@/lib/crm-constants";
 import { startOfIstDay } from "@/lib/date-ist";
 import { buildLeadScopeWhere, hasPermission, requireApiAuth } from "@/server/auth/rbac";
 import { formatPhoneDisplay } from "@/lib/phone";
@@ -30,20 +30,12 @@ export async function GET(request: Request) {
   const endToday = new Date(startToday.getTime() + 86_400_000 - 1);
   const scopeWhere = buildLeadScopeWhere(auth.actor);
 
-  const urgentInterestsList = Array.from(URGENT_INTERESTS);
+
 
   const filters: Prisma.LeadWhereInput[] = [
     scopeWhere,
     { isDnc: false },
-    { stage: { notIn: ["ADMITTED", "CLOSED_NOT_CONVERTED"] } },
-    {
-      OR: [
-        { isUrgent: true },
-        { latestInterest: { in: urgentInterestsList } },
-        { stage: { in: ["QUALIFIED_INTERESTED", "COUNSELLING_BOOKED"] } },
-        { nextFollowUpAt: { lte: endToday } },
-      ],
-    },
+    priorityLead,
   ];
 
   if (teamIdFilter && auth.actor.role !== "TELECALLER") {
@@ -69,6 +61,7 @@ export async function GET(request: Request) {
       },
       lastCalledBy: { select: { id: true, name: true, role: true } },
       callRecords: {
+        where:auth.actor.role==="TELECALLER" ? {agentId:auth.actor.id} : auth.actor.role==="COUNSELLOR"?{agent:{role:{not:"SUPER_ADMIN"}}}:undefined,
         orderBy: { startedAt: "desc" },
         take: 1,
         select: {
@@ -225,10 +218,11 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(request, { permission: "leads:assign" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
   const body = await request.json().catch(() => null);
+  if(!["ADMIN","SUPER_ADMIN","SUPERVISOR","COUNSELLOR"].includes(auth.actor.role))return new Response(null,{status:403});
   const parsed = coachNoteSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -246,7 +240,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "NOT_FOUND", message: "Lead not found" }, { status: 404 });
   }
 
-  const stamped = `[${auth.actor.role === "SUPERVISOR" ? "TL" : "Admin"} Guidance · ${auth.actor.name}]: ${parsed.data.note.trim()}`;
+  const stamped = `[${auth.actor.role === "SUPERVISOR" ? "TL" : auth.actor.role==="COUNSELLOR"?"Department Incharge":"Admin"} Guidance · ${auth.actor.name}]: ${parsed.data.note.trim()}`;
   const updatedNotes = lead.notes ? `${stamped}\n${lead.notes}` : stamped;
 
   await prisma.$transaction(async (tx) => {

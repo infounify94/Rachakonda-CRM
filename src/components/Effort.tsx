@@ -24,7 +24,7 @@ export function CreditEditor({id,done}:{id:string;done:()=>void}){
   const [error,setError]=useState("");
   const [saving,setSaving]=useState(false);
   return <details className="mt-2 text-sm" onToggle={e=>{
-    if(e.currentTarget.open&&!users.length)apiFetch<{users:typeof users}>("/api/v1/users").then(r=>setUsers(r.users.filter(u=>u.role==="TELECALLER"))).catch(e=>setError(e.message));
+    if(e.currentTarget.open&&!users.length)apiFetch<{users:typeof users}>("/api/v1/users").then(r=>setUsers(r.users.filter(u=>["TELECALLER","SUPERVISOR"].includes(u.role)))).catch(e=>setError(e.message));
   }}><summary className="cursor-pointer text-blue-600">Change conversion credit</summary>
     <form className="mt-2 grid gap-2" onSubmit={async e=>{
       e.preventDefault();setSaving(true);setError("");

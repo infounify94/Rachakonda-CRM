@@ -1,3 +1,4 @@
+import {buildLeadScopeWhere} from "@/server/auth/rbac";
 import { loggedCall } from "@/server/modules/admissions/progress";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
 
   const userFilters: Prisma.UserWhereInput[] = [
     { isActive: true },
-    { role: { in: ["TELECALLER", "COUNSELLOR"] } },
+    { role: { in: ["TELECALLER", "SUPERVISOR", "COUNSELLOR"] } },
   ];
   if (auth.actor.role === "TELECALLER") {
     userFilters.push({ id: auth.actor.id });
@@ -60,6 +61,7 @@ export async function GET(request: Request) {
     : undefined;
 
   const leadFilterWhere: Prisma.LeadWhereInput = {
+    AND:[buildLeadScopeWhere(auth.actor)],
     ...campaignFilter,
     ...(supervisorTeamScope ? {assignedTeamId:{in:supervisorTeamScope}} : {}),
   };

@@ -1,9 +1,7 @@
 import {prisma} from "@/lib/prisma";
 import {Prisma} from "@prisma/client";
 
-export function estimate(visits:number,enrolled:number,visitRate:number,enrolmentRate:number){
-  return visits*visitRate+enrolled*enrolmentRate;
-}
+
 // A receipt contributes once per enrolled student, independent of how many
 // calls, follow-ups, visits or team memberships are joined elsewhere.
 export async function credits(teams?:string[]){
@@ -35,8 +33,8 @@ export function byAgent(items:Awaited<ReturnType<typeof credits>>){
 
 export async function revenueReport(){
   const [staff,teams,conversions,calls,followups,visits,payments]=await Promise.all([
-    prisma.user.findMany({where:{role:"TELECALLER"},select:{
-      id:true,name:true,isActive:true,incentivePerVisitInr:true,incentivePerAdmissionInr:true,
+    prisma.user.findMany({where:{role:{in:["TELECALLER","SUPERVISOR"]}},select:{
+      id:true,name:true,isActive:true,
       reportingTo:{select:{id:true,name:true}},
       teamMemberships:{select:{teamId:true},orderBy:{teamId:"asc"}},
     },orderBy:{name:"asc"}}),
@@ -68,7 +66,7 @@ export async function revenueReport(){
     group.callers++;group.calls+=activity?.calls??0;
     return {id:u.id,name:u.name+(u.isActive?"":" (inactive)"),calls:activity?.calls??0,students:activity?.students??0,
       connected:activity?.connected??0,followups:followups.find(x=>x.assignedToId===u.id)?._count._all??0,visits:v,
-      enrolled,revenue,incentive:estimate(v,enrolled,u.incentivePerVisitInr,u.incentivePerAdmissionInr)};
+      enrolled,revenue};
   });
   for(const c of conversions){
     const group=leader(c.team,!c.team?staff.find(u=>u.id===c.agent)?.reportingTo:null);

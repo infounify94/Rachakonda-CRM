@@ -23,15 +23,16 @@ export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  if (!["ADMIN","SUPER_ADMIN","SUPERVISOR"].includes(auth.actor.role)) {
+  if (!["ADMIN","SUPER_ADMIN","SUPERVISOR","COUNSELLOR"].includes(auth.actor.role)) {
     return NextResponse.json({error:"FORBIDDEN"}, {status:403});
   }
 
   const teams = await prisma.team.findMany({
-    where: ["ADMIN","SUPER_ADMIN"].includes(auth.actor.role) ? {} : {id:{in:[...auth.actor.teamIds,...auth.actor.ledTeamIds]}},
+    where: ["ADMIN","SUPER_ADMIN","COUNSELLOR"].includes(auth.actor.role) ? {} : {id:{in:[...auth.actor.teamIds,...auth.actor.ledTeamIds]}},
     include: {
       leadUser: { select: { id: true, name: true, email: true } },
       members: {
+        ...(auth.actor.role==="COUNSELLOR"?{where:{user:{role:{not:"SUPER_ADMIN" as const}}}}:{}),
         include: { user: { select: { id: true, name: true, role: true, isActive: true } } },
       },
       _count: { select: { assignedLeads: true } },

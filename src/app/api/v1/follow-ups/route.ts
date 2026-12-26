@@ -127,9 +127,16 @@ export async function POST(request: Request) {
   }
 
   const dueAt = new Date(parsed.data.dueAt);
-  const assigneeId = parsed.data.assignedToId ?? lead.assignedAgentId ?? auth.actor.id;
+  const assigneeId = lead.assignedAgentId ?? auth.actor.id;
+  if(parsed.data.assignedToId && parsed.data.assignedToId!==assigneeId)
+    return NextResponse.json({message:"Callbacks stay with the assigned caller."},{status:409});
 
   const task = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM leads WHERE id=${lead.id}::uuid FOR UPDATE`;
+    const current=await tx.lead.findFirst({
+      where:{AND:[scopeWhere,{id:lead.id,assignedAgentId:lead.assignedAgentId,isDnc:false}]},select:{id:true}
+    });
+    if(!current) return null;
     const created = await tx.followUpTask.create({
       data: {
         leadId: lead.id,
@@ -163,5 +170,6 @@ export async function POST(request: Request) {
     return created;
   });
 
+  if(!task) return NextResponse.json({message:"Ownership changed. Refresh this student."},{status:409});
   return NextResponse.json({ task }, { status: 201 });
 }

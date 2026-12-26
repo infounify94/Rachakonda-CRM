@@ -3,7 +3,7 @@ import {Effort,CreditEditor,type Trail} from "@/components/Effort";
 import {AdmissionLink} from "@/components/AdmissionLink";
 
 import { useManualTiming } from "@/components/ui/ManualTiming";
-import { MobileCall } from "@/components/ui/MobileCall";
+import { MobileCall, DialReview } from "@/components/ui/MobileCall";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -209,6 +209,7 @@ export default function LeadDetailPage() {
       const savedReady =
         isConn && ["INTERESTED", "HIGHLY_INTERESTED", "WANTS_COUNSELLING"].includes(interest);
       attemptKey.current = null;
+      window.dispatchEvent(new Event("dial-update"));
       timing.reset();
     setConnectivity("");
       setInterest("");
@@ -579,7 +580,7 @@ export default function LeadDetailPage() {
                   )}
                 </select>
 
-                <MobileCall number={dialTarget === "PRIMARY" ? lead.primaryPhoneDisplay : lead.guardianPhoneDisplay} blocked={lead.isDnc || !lead.allowCall} />
+                <MobileCall leadId={lead.id} target={dialTarget} onBusy={setSubmitting} dial={timing.dial} number={dialTarget === "PRIMARY" ? lead.primaryPhoneDisplay : lead.guardianPhoneDisplay} blocked={submitting || lead.isDnc || !lead.allowCall} />
               </div>
             </div>
 
@@ -608,6 +609,7 @@ export default function LeadDetailPage() {
                 </div>
               </div>
 
+              <DialReview current={lead.id} onTarget={setDialTarget}/>
               {timing.fields(isConnectedSelected)}
               {isConnectedSelected && (
                 <>

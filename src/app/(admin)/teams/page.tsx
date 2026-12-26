@@ -1,5 +1,6 @@
 "use client";
 
+import {canDeleteStaff} from "@/lib/staff-policy";
 import React, { useCallback, useEffect, useState } from "react";
 import type { UserRole } from "@prisma/client";
 import { Check, Copy, KeyRound, ShieldOff, UserPlus, X } from "lucide-react";
@@ -60,7 +61,7 @@ export default function TeamsPage() {
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [actorRole, setActorRole] = useState<UserRole>("SUPER_ADMIN");
+  const [actorRole, setActorRole] = useState<UserRole>("TELECALLER");
   const [actorId, setActorId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -280,6 +281,23 @@ export default function TeamsPage() {
     }
   };
 
+  const dialog=React.useRef<HTMLDialogElement>(null);
+  const [removing,setRemoving]=useState<StaffUser|null>(null);
+  const [confirmation,setConfirmation]=useState("");
+  const [deleting,setDeleting]=useState(false);
+  const [removeError,setRemoveError]=useState("");
+  async function deleteStaff(){
+    if(!removing || deleting || confirmation.trim().toLowerCase()!==removing.email.toLowerCase()) return;
+    setDeleting(true);
+    try {
+      await apiFetch("/api/v1/users",{method:"DELETE",body:JSON.stringify({userId:removing.id,confirmEmail:confirmation})});
+      dialog.current?.close();
+      setStatusBanner("Deleted "+removing.name+"’s login. Historical activity was retained.");
+      await loadData();
+    } catch(e){ setRemoveError((e as Error).message); }
+    finally { setDeleting(false); }
+  }
+
   const isSupervisor = actorRole === "SUPERVISOR";
   const isAdmin = actorRole === "SUPER_ADMIN" || actorRole === "ADMIN";
 
@@ -470,6 +488,20 @@ export default function TeamsPage() {
                           >
                             {u.isActive ? "Disable" : "Enable"}
                           </button>
+                          {canDeleteStaff({ id: actorId, role: actorRole }, u) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRemoving(u);
+                                setConfirmation("");
+                                setRemoveError("");
+                                dialog.current?.showModal();
+                              }}
+                              className="rounded-lg border border-red-300 bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30"
+                            >
+                              Delete
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -624,6 +656,20 @@ export default function TeamsPage() {
                                 >
                                   {u.isActive ? "Disable" : "Enable"}
                                 </button>
+                                {canDeleteStaff({ id: actorId, role: actorRole }, u) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRemoving(u);
+                                      setConfirmation("");
+                                      setRemoveError("");
+                                      dialog.current?.showModal();
+                                    }}
+                                    className="rounded-lg border border-red-300 bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
                               </>
                             )}
                           </div>
@@ -739,6 +785,23 @@ export default function TeamsPage() {
         </div>
       </div>
 
+      <dialog ref={dialog} aria-labelledby="remove-staff-title" onCancel={e=>{if(deleting)e.preventDefault()}}
+        onClose={()=>setRemoving(null)} className="fixed inset-0 m-auto w-[92vw] max-w-sm rounded-2xl bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] backdrop:bg-black/60">
+        <h2 id="remove-staff-title" className="text-lg font-bold">Delete employee login?</h2>
+        {removing && <div className="mt-3 space-y-4 text-sm">
+          <p><strong>{removing.name}</strong> will lose access on all devices. Open telecaller work moves to their active Team Lead. Calls, admissions and revenue credit stay in reports. You cannot re-enable a deleted login.</p>
+          <label className="block">Type <strong className="break-all">{removing.email}</strong> to confirm
+            <input className="mt-2 h-11 w-full rounded-lg border px-3" type="email" autoComplete="off" value={confirmation}
+              onChange={e=>setConfirmation(e.target.value)} disabled={deleting}/></label>
+          {removeError && <p role="alert" className="text-red-600 dark:text-red-300">{removeError}</p>}
+          <div className="flex justify-end gap-3">
+            <button type="button" className="min-h-11 px-3" disabled={deleting} onClick={()=>dialog.current?.close()}>Cancel</button>
+            <button type="button" className="min-h-11 rounded-xl bg-red-700 px-4 font-semibold text-white disabled:opacity-40"
+              disabled={deleting || !confirmation.trim() || confirmation.trim().toLowerCase()!==removing.email.toLowerCase()}
+              onClick={deleteStaff}>{deleting?"Deleting…":"Delete employee"}</button>
+          </div>
+        </div>}
+      </dialog>
       {/* Create Staff Modal */}
       {showCreateUser && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[1px]">
@@ -808,9 +871,9 @@ export default function TeamsPage() {
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs disabled:bg-slate-50"
                 >
                   <option value="TELECALLER">Telecaller</option>
-                  {!isSupervisor && (
+                  {actorRole==="COUNSELLOR" ? <option value="SUPERVISOR">Team Lead</option> : !isSupervisor && (
                     <>
-                      <option value="COUNSELLOR">Counsellor</option>
+                      <option value="COUNSELLOR">Department Incharge</option>
                       <option value="SUPERVISOR">Team lead (Supervisor)</option>
                       <option value="ADMIN">Admin</option>
                       <option value="MARKETING">Marketing</option>
@@ -830,7 +893,7 @@ export default function TeamsPage() {
               </div>
             </div>
             <div>
-              {isAdmin && ["TELECALLER", "SUPERVISOR"].includes(newUser.role) && (
+              {(isAdmin || actorRole==="COUNSELLOR") && ["TELECALLER", "SUPERVISOR"].includes(newUser.role) && (
                 <label className="mb-2 block text-xs font-medium text-slate-700">
                   Reporting To
                   <select

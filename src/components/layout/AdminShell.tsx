@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import Performance from "@/components/Performance";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { UserRole } from "@prisma/client";
 import {
@@ -67,7 +68,7 @@ function getNavGroupsForRole(role: UserRole): NavGroup[] {
   const leads = item("/leads", "Students", Users);
   const follow = item("/follow-ups", "Callbacks", CalendarClock);
   const urgent = item("/urgent", "Priority leads", Flame);
-  const register = item("/admissions", "Confirmed", Building2);
+  const register = item("/admissions", "Admissions", Building2);
   const visits = item("/visits", "Visits", Building2);
   const fees = item("/payments", "Payments", IndianRupee);
   const eod = item("/eod", "Daily summaries", ClipboardCheck);
@@ -89,11 +90,13 @@ function getNavGroupsForRole(role: UserRole): NavGroup[] {
     group("Calls", item("/dialer","Dialer",PhoneCall), calls, follow), group("Admissions", register, visits, fees), group("Reports", reports, eod),
   ];
   if (role === "COUNSELLOR") return [
-    group("Home", item("/overview","Overview",BarChart3)), group("Students", leads),
-    group("Calls", item("/dialer","Dialer",PhoneCall), calls),
-    group("Callbacks", follow, urgent), group("Admissions", register, visits, fees), group("Daily summaries",eod),
+    group("Department",reports,item("/reports/weekly","Weekly results",BarChart3),item("/teams","Employees",Users)),
+    group("Activity",activity,item("/analytics","Call analysis",LineChart),eod),
+    group("Follow up",leads,urgent,follow,calls),
+    group("Admissions",register,visits,fees),
   ];
-  if (role === "MARKETING" || role === "AUDITOR") return [
+  if(role==="AUDITOR")return [group("Admission audit",register,fees)];
+  if (role === "MARKETING") return [
     group("Home",item("/overview","Overview",BarChart3)),group("Students",leads),
     group("Reports", reports,item("/analytics","Call analysis",LineChart),item("/marketing","Campaigns",Megaphone)),
   ];
@@ -428,6 +431,9 @@ function AdminShellInner({
               </ol>
             </details>
           )}
+          {!actor.single && ["SUPER_ADMIN","ADMIN","SUPERVISOR","COUNSELLOR","TELECALLER"].includes(actor.role)
+            && ["/command","/crm","/reports","/workspace","/team-lead","/overview"].includes(pathname) &&
+            <Performance role={actor.role}/>}
           {children}
         </main>
 

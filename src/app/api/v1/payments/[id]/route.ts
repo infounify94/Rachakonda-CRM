@@ -1,10 +1,13 @@
+import {after} from "next/server";
+import {deliverReceipt} from "@/server/modules/admissions/receipt";
+import {receiptScope} from "@/server/auth/rbac";
 import {conversionCredit,canApprove} from "@/server/modules/admissions/credit";
 import { connectedCall } from "@/server/modules/admissions/progress";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { buildLeadScopeWhere, isAdminRole, requireApiAuth } from "@/server/auth/rbac";
+import { isAdminRole, requireApiAuth } from "@/server/auth/rbac";
 import { writeAuditLog } from "@/server/modules/audit";
 
 const reviewSchema = z.object({
@@ -18,7 +21,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiAuth(request, { permission: "leads:assign" });
+  const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
   const { id } = await context.params;
@@ -32,7 +35,7 @@ export async function PATCH(
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "Invalid review action" }, { status: 400 });
   }
 
-  const scopeWhere = buildLeadScopeWhere(auth.actor);
+  const scopeWhere = receiptScope(auth.actor);
   const payment = await prisma.registrationPayment.findFirst({
     where: { id, lead: scopeWhere },
     include: {
@@ -56,11 +59,16 @@ export async function PATCH(
   if(!["PENDING_TL","TL_VERIFIED"].includes(payment.status))
     return NextResponse.json({message:"This payment is already final."},{status:409});
   const now = new Date();
-  const isAdmin = isAdminRole(auth.actor.role);
+  const isAdmin = ["SUPER_ADMIN","AUDITOR"].includes(auth.actor.role);
+  const precheck = auth.actor.role==="SUPERVISOR" || isAdminRole(auth.actor.role);
+  if((!precheck && !isAdmin) || (parsed.data.action==="TL_VERIFY" && !precheck))
+    return NextResponse.json({message:"Reviewer access required"},{status:403});
+  if(parsed.data.action==="ADMIN_APPROVE" && [payment.tlReviewedById,payment.uploadedById].includes(auth.actor.id))
+    return NextResponse.json({message:"A different reviewer must approve this payment."},{status:409});
 
   if (parsed.data.action === "ADMIN_APPROVE" && !isAdmin) {
     return NextResponse.json(
-      { error: "FORBIDDEN", message: "Only Admin Manager or Super Admin can give final ₹2,500 approval" },
+      { error: "FORBIDDEN", message: "Only Auditor or Super Admin can give final ₹2,500 approval" },
       { status: 403 },
     );
   }
@@ -98,19 +106,25 @@ export async function PATCH(
   }
 
   if (parsed.data.action === "ADMIN_APPROVE") {
+    if(payment.amountInr!==2500)return NextResponse.json({message:"Check registration amount."},{status:409});
     if (!canApprove(payment.status,auth.actor.role)) {
       return NextResponse.json({ error: "CONFLICT", message: "Team lead verification is required first." }, { status: 409 });
     }
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM leads WHERE id=${payment.leadId}::uuid FOR UPDATE`;
       const lead=await tx.lead.findUniqueOrThrow({where:{id:payment.leadId},include:{admissions:{take:1}}});
+      if(payment.utrReference){
+        const ref=payment.utrReference.trim().toUpperCase();
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${ref}))`;
+        if(await tx.registrationPayment.findFirst({where:{utrReference:{equals:ref,mode:"insensitive"},status:"ADMIN_APPROVED"}}))return null;
+      }
       if(await tx.registrationPayment.findFirst({where:{leadId:lead.id,status:"ADMIN_APPROVED"}}))return null;
       const saved = await tx.registrationPayment.update({
         where: { id: payment.id, status:"TL_VERIFIED" },
         data: {
           status: "ADMIN_APPROVED",
           adminReviewedById: auth.actor.id,
-          adminNote: parsed.data.note?.trim() || "Final approval by Admin Manager",
+          adminNote: parsed.data.note?.trim() || "Final approval by "+auth.actor.role+"",
           adminReviewedAt: now,
         },
       });
@@ -158,13 +172,14 @@ export async function PATCH(
           action: "PAYMENT_ADMIN_APPROVED",
           entityType: "RegistrationPayment",
           entityId: payment.id,
-          summary: `Admin approved ₹${payment.amountInr} registration fee for ${payment.lead.leadCode}`,
+          summary: `Reviewer approved ₹${payment.amountInr} registration fee for ${payment.lead.leadCode}`,
         },
         tx,
       );
       return saved;
     });
     if(!updated)return NextResponse.json({message:"A registration payment has already been approved."},{status:409});
+    after(()=>deliverReceipt(payment.id));
     return NextResponse.json({ payment: { ...updated, receiptStoragePath: undefined } });
   }
 
