@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
+import { isAndroidCrm } from "@/lib/android-timing";
 import {
   CONNECTIVITY_DISPOSITIONS,
   INTEREST_DISPOSITIONS,
